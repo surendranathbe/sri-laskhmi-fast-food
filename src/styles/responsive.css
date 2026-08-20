@@ -1,0 +1,117 @@
+/* src/styles/responsive.css */
+
+/* Large Desktops and Workstations (>= 1200px) */
+@media (max-width: 1200px) {
+  .grid-4 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* Tablets and small laptops (<= 992px) */
+@media (max-width: 992px) {
+  .section-padding {
+    padding: 60px 0;
+  }
+  
+  .section-title {
+    font-size: 32px;
+  }
+  
+  .grid-3 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  
+  .grid-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  
+  .grid-2 {
+    gap: 16px;
+  }
+}
+
+/* Medium Tablets (<= 768px) */
+@media (max-width: 768px) {
+  .container {
+    padding: 0 16px;
+  }
+  
+  .section-padding {
+    padding: 48px 0;
+  }
+  
+  .section-title {
+    font-size: 28px;
+  }
+  
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+  
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
+  
+  /* Make standard tables responsive by turning them into card layouts */
+  .responsive-table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  
+  .admin-layout {
+    flex-direction: column;
+  }
+  
+  .admin-sidebar {
+    width: 100% !important;
+    height: auto !important;
+    position: relative !important;
+  }
+  
+  .admin-content {
+    padding: 16px !important;
+  }
+}
+
+/* Mobile Screens (<= 480px) */
+@media (max-width: 480px) {
+  .section-title {
+    font-size: 24px;
+  }
+  
+  .grid-4 {
+    grid-template-columns: 1fr;
+  }
+  
+  .btn {
+    width: 100%;
+    padding: 10px 16px;
+  }
+  
+  /* Food cards custom mobile adjustments */
+  .food-card-img {
+    height: 180px;
+  }
+  
+  /* Checkout and cart modifications */
+  .checkout-flex {
+    flex-direction: column;
+  }
+}
+
+/* Narrow Mobile Screens (360px - 390px) */
+@media (max-width: 390px) {
+  .container {
+    padding: 0 12px;
+  }
+  
+  .section-title {
+    font-size: 22px;
+  }
+  
+  .hero-content h1 {
+    font-size: 28px !important;
+  }
+}
