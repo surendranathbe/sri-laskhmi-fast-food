@@ -21,7 +21,7 @@ import KitchenDisplay from '../admin/KitchenDisplay';
 import TableManagement from '../admin/TableManagement';
 import MenuManagement from '../admin/MenuManagement';
 import CustomerManagement from '../admin/CustomerManagement';
-import ReservationsManagement from '../admin/ReservationsManagement';
+import BookedTables from '../admin/BookedTables';
 import Reports from '../admin/Reports';
 
 const AppRoutes = () => {
@@ -46,7 +46,7 @@ const AppRoutes = () => {
       <Route path="/admin/tables" element={<TableManagement />} />
       <Route path="/admin/menu" element={<MenuManagement />} />
       <Route path="/admin/customers" element={<CustomerManagement />} />
-      <Route path="/admin/reservations" element={<ReservationsManagement />} />
+      <Route path="/admin/booked-tables" element={<BookedTables />} />
       <Route path="/admin/reports" element={<Reports />} />
 
       {/* 404 Fallback */}

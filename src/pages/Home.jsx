@@ -1,28 +1,64 @@
 // src/pages/Home.jsx
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import CategoryCard from '../components/CategoryCard';
+import FoodCard from '../components/FoodCard';
+import QrScannerModal from '../components/QrScannerModal';
+import { menuService } from '../services/menuService';
 import heroImage from '../assets/images/banner-1.png';
 import { Star, ShoppingBag, QrCode, Calendar, Search, MapPin, Truck, Car, UtensilsCrossed } from 'lucide-react';
 
 const Home = () => {
-  const categories = ['Breakfast', 'Lunch', 'Fast Food', 'Beverages'];
+  const [menuItems, setMenuItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+
+  useEffect(() => {
+    const fetchMenu = async () => {
+      setLoading(true);
+      const data = await menuService.getAll();
+      setMenuItems(data || []);
+      setLoading(false);
+    };
+    fetchMenu();
+  }, []);
+
+  // Group items by category
+  const groupedItems = menuItems.reduce((acc, item) => {
+    if (!acc[item.category]) {
+      acc[item.category] = [];
+    }
+    acc[item.category].push(item);
+    return acc;
+  }, {});
 
   const animateText = (text, startDelay = 0) => {
-    return text.split('').map((char, index) => (
-      <span
-        key={index}
-        style={{
-          display: 'inline-block',
-          opacity: 0,
-          transform: 'translateY(15px)',
-          animation: 'sli-fade-in 0.4s ease forwards',
-          animationDelay: `${startDelay + index * 0.03}s`,
-        }}
-      >
-        {char === ' ' ? '\u00A0' : char}
-      </span>
-    ));
+    let charCount = 0;
+    return text.split(' ').map((word, wordIndex) => {
+      const wordSpans = word.split('').map((char) => {
+        const delay = startDelay + charCount * 0.03;
+        charCount++;
+        return (
+          <span
+            key={charCount}
+            style={{
+              display: 'inline-block',
+              opacity: 0,
+              transform: 'translateY(15px)',
+              animation: 'sli-fade-in 0.4s ease forwards',
+              animationDelay: `${delay}s`,
+            }}
+          >
+            {char}
+          </span>
+        );
+      });
+
+      return (
+        <span key={wordIndex} style={{ display: 'inline-block', whiteSpace: 'nowrap', marginRight: '0.22em' }}>
+          {wordSpans}
+        </span>
+      );
+    });
   };
 
   return (
@@ -40,7 +76,7 @@ const Home = () => {
               <Star size={14} fill="#d4af37" color="#d4af37" />
               <span><strong>4.1 ★</strong> 228 Google Reviews</span>
             </div>
-            <h1 style={styles.heroTitle}>
+            <h1 className="hero-title-responsive" style={styles.heroTitle}>
               <div style={{ display: 'block', marginBottom: '8px' }}>
                 {animateText("Delicious Food,", 0)}
               </div>
@@ -48,22 +84,22 @@ const Home = () => {
                 {animateText("Great Moments!", 0.55)}
               </div>
             </h1>
-            <p style={styles.heroSubtitle}>
+            <p className="hero-subtitle-responsive" style={styles.heroSubtitle}>
               Breakfast, Lunch, Dinner & Fast Food – All your favorites, now online.
             </p>
             <div style={styles.heroActions}>
               <Link to="/menu" className="btn hero-btn-hover hero-btn-red" style={{ ...styles.heroBtn, backgroundColor: '#a82224', color: '#ffffff' }}>
                 <Truck size={16} /> Order Online
               </Link>
-              <Link to="/table/04" className="btn hero-btn-hover hero-btn-green" style={{ ...styles.heroBtn, backgroundColor: '#235c3b', color: '#ffffff' }}>
+              <button onClick={() => setIsScannerOpen(true)} className="btn hero-btn-hover hero-btn-green" style={{ ...styles.heroBtn, backgroundColor: '#235c3b', color: '#ffffff', cursor: 'pointer' }}>
                 <QrCode size={16} /> Table Order
-              </Link>
+              </button>
               <Link to="/book-table" className="btn hero-btn-hover hero-btn-gold" style={{ ...styles.heroBtn, backgroundColor: '#d4af37', color: '#140f0e' }}>
                 <Calendar size={16} /> Book a Table
               </Link>
             </div>
 
-            <div style={styles.features}>
+            <div className="hero-features-responsive" style={styles.features}>
               <div style={styles.featureItem}><UtensilsCrossed size={16} style={styles.featureIcon} /> Dine-in</div>
               <div style={styles.featureItem}><Car size={16} style={styles.featureIcon} /> Drive-through</div>
               <div style={styles.featureItem}><Truck size={16} style={styles.featureIcon} /> Delivery</div>
@@ -100,9 +136,9 @@ const Home = () => {
               </div>
               <h3 style={styles.serviceCardTitle}>Table QR Order</h3>
               <p style={styles.serviceCardText}>Scanning the table QR code lets you place orders straight to our kitchen during dine-in.</p>
-              <Link to="/table/04" className="btn btn-outline" style={styles.serviceBtn}>
-                Try Demo QR
-              </Link>
+              <button onClick={() => setIsScannerOpen(true)} className="btn btn-outline" style={{ ...styles.serviceBtn, cursor: 'pointer' }}>
+                Scan Table QR
+              </button>
             </div>
 
             {/* Card 3 */}
@@ -132,7 +168,7 @@ const Home = () => {
         </div>
       </section>
 
-      {/* Categories Showcase */}
+      {/* Categories Showcase with food items */}
       <section className="section-padding" style={styles.categoriesSection}>
         <div className="container">
           <div className="section-header">
@@ -140,13 +176,77 @@ const Home = () => {
             <p className="section-subtitle">Handcrafted dishes cooked with rich Indian spices and fresh ingredients.</p>
           </div>
 
-          <div className="grid-4">
-            {categories.map((category) => (
-              <CategoryCard key={category} category={category} />
-            ))}
-          </div>
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: '40px', color: '#6e5e5c', fontWeight: '600' }}>
+              Loading Specialties...
+            </div>
+          ) : (
+            <>
+              {/* Breakfast Section */}
+              {groupedItems['Breakfast']?.length > 0 && (
+                <div style={styles.categoryBlock}>
+                  <div style={styles.categoryHeader}>
+                    <h3 style={styles.categoryTitle}>Breakfast Specials</h3>
+                    <p style={styles.categorySub}>Kickstart your day with our fresh & hot breakfast options</p>
+                  </div>
+                  <div className="grid-3" style={styles.foodGrid}>
+                    {groupedItems['Breakfast'].map((item) => (
+                      <FoodCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Lunch Section */}
+              {groupedItems['Lunch']?.length > 0 && (
+                <div style={styles.categoryBlock}>
+                  <div style={styles.categoryHeader}>
+                    <h3 style={styles.categoryTitle}>Lunch Meals</h3>
+                    <p style={styles.categorySub}>Authentic Andhra style meals and premium dum biryanis</p>
+                  </div>
+                  <div className="grid-3" style={styles.foodGrid}>
+                    {groupedItems['Lunch'].map((item) => (
+                      <FoodCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Night Dinner Meals (Fast Food) */}
+              {groupedItems['Fast Food']?.length > 0 && (
+                <div style={styles.categoryBlock}>
+                  <div style={styles.categoryHeader}>
+                    <h3 style={styles.categoryTitle}>Night Dinner Meals</h3>
+                    <p style={styles.categorySub}>Delicious noodles, fried rice, and starters for the perfect evening</p>
+                  </div>
+                  <div className="grid-3" style={styles.foodGrid}>
+                    {groupedItems['Fast Food'].map((item) => (
+                      <FoodCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Beverages Section */}
+              {groupedItems['Beverages']?.length > 0 && (
+                <div style={styles.categoryBlock}>
+                  <div style={styles.categoryHeader}>
+                    <h3 style={styles.categoryTitle}>Refreshing Beverages</h3>
+                    <p style={styles.categorySub}>Complete your meal with our filtered coffee, teas, and lassis</p>
+                  </div>
+                  <div className="grid-3" style={styles.foodGrid}>
+                    {groupedItems['Beverages'].map((item) => (
+                      <FoodCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </section>
+
+      <QrScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} />
     </div>
   );
 };
@@ -308,6 +408,28 @@ const styles = {
   categoriesSection: {
     backgroundColor: '#ffffff',
     borderTop: '1px solid #e8dfd5',
+  },
+  categoryBlock: {
+    marginBottom: '48px',
+  },
+  categoryHeader: {
+    borderLeft: '4px solid #9e2a2b',
+    paddingLeft: '16px',
+    marginBottom: '24px',
+    textAlign: 'left',
+  },
+  categoryTitle: {
+    fontSize: '24px',
+    fontWeight: '700',
+    color: '#2e1e1c',
+    marginBottom: '4px',
+  },
+  categorySub: {
+    fontSize: '14px',
+    color: '#6e5e5c',
+  },
+  foodGrid: {
+    marginBottom: '20px',
   }
 };
 
@@ -370,18 +492,19 @@ homeStyleSheet.innerText = `
   }
 
   @media (max-width: 992px) {
+    .hero-section {
+      padding: 50px 0 !important;
+    }
     div[style*="heroGrid"] {
       grid-template-columns: 1fr !important;
       text-align: center;
-      gap: 32px !important;
+      gap: 24px !important;
+      min-height: auto !important;
     }
     div[style*="heroLeft"] {
       align-items: center !important;
     }
     div[style*="heroActions"] {
-      justify-content: center;
-    }
-    div[style*="features"] {
       justify-content: center;
     }
     .hero-bg-layer {
@@ -392,10 +515,34 @@ homeStyleSheet.innerText = `
     .hero-overlay-mask {
       background-image: linear-gradient(to bottom, rgba(20, 15, 14, 0.92) 0%, rgba(20, 15, 14, 0.92) 100%) !important;
     }
+    .hero-title-responsive {
+      font-size: 32px !important;
+      line-height: 1.25 !important;
+    }
+    .hero-subtitle-responsive {
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+      max-width: 100% !important;
+    }
+    .hero-features-responsive {
+      justify-content: center;
+      gap: 16px !important;
+      font-size: 12px !important;
+      padding-top: 15px !important;
+    }
   }
+
   @media (max-width: 480px) {
     div[style*="heroActions"] {
-      flex-direction: column;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      width: 100% !important;
+      max-width: 320px !important;
+      margin: 0 auto !important;
+    }
+    .hero-btn-hover {
+      width: 100% !important;
+      justify-content: center !important;
     }
   }
 `;

@@ -3,6 +3,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import QrScannerModal from './QrScannerModal';
+import { reservationService } from '../services/reservationService';
 import { 
   Search, 
   MapPin, 
@@ -25,6 +27,9 @@ const Navbar = () => {
   const [showProfile, setShowProfile] = useState(false);
   const [showLocation, setShowLocation] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [smsAlert, setSmsAlert] = useState(null);
+  const [userBookings, setUserBookings] = useState([]);
   
   const { totalQuantity } = useCart();
   const { user, logout, isAdmin } = useAuth();
@@ -84,6 +89,167 @@ const Navbar = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const [bookingAlert, setBookingAlert] = useState(null);
+
+  // Time slot mapping helper
+  const formatTimeSlot = (timeValue) => {
+    const slots = {
+      "11:30": "11:30 AM (Lunch)",
+      "12:00": "12:00 PM (Lunch)",
+      "12:30": "12:30 PM (Lunch)",
+      "13:00": "01:00 PM (Lunch)",
+      "13:30": "01:30 PM (Lunch)",
+      "19:00": "07:00 PM (Dinner)",
+      "19:30": "07:30 PM (Dinner)",
+      "20:00": "08:00 PM (Dinner)",
+      "20:30": "08:30 PM (Dinner)",
+      "21:00": "09:00 PM (Dinner)"
+    };
+    return slots[timeValue] || timeValue;
+  };
+
+  // Sound chime synthesizer using Web Audio API
+  const playChime = () => {
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      const ctx = new AudioContext();
+      const now = ctx.currentTime;
+      
+      const osc1 = ctx.createOscillator();
+      const gain1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(523.25, now); // C5
+      osc1.frequency.exponentialRampToValueAtTime(880, now + 0.12); // A5
+      gain1.gain.setValueAtTime(0.12, now);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc1.connect(gain1);
+      gain1.connect(ctx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.45);
+
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(659.25, now + 0.12); // E5
+      osc2.frequency.exponentialRampToValueAtTime(1046.5, now + 0.22); // C6
+      gain2.gain.setValueAtTime(0.12, now + 0.12);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(now + 0.12);
+      osc2.stop(now + 0.55);
+    } catch (e) {
+      console.warn('Audio play chimes block', e);
+    }
+  };
+
+  // Sound synthesizer for SMS notification (classic phone alert)
+  const playSMSAlert = () => {
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      const ctx = new AudioContext();
+      const now = ctx.currentTime;
+      
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now); // 880 Hz
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } catch (e) {
+      console.warn('SMS alert sound issue', e);
+    }
+  };
+
+  // Auto-dismiss SMS notification banner after 7 seconds
+  useEffect(() => {
+    if (smsAlert) {
+      const timer = setTimeout(() => {
+        setSmsAlert(null);
+      }, 7000);
+      return () => clearTimeout(timer);
+    }
+  }, [smsAlert]);
+
+  // Fetch user bookings for profile menu history from database
+  const fetchUserBookings = async () => {
+    try {
+      const allBookings = await reservationService.getAll();
+      if (allBookings && allBookings.length > 0) {
+        if (user && user.role !== 'admin') {
+          // Filter by user if logged in (for standard customers)
+          const filtered = allBookings.filter(
+            b => b.customerName.toLowerCase().includes(user.username.toLowerCase()) || 
+                 b.username?.toLowerCase() === user.username.toLowerCase()
+          );
+          setUserBookings(filtered);
+        } else {
+          // Show recent 3 bookings for guests or admin preview
+          setUserBookings(allBookings.slice(0, 3));
+        }
+      } else {
+        setUserBookings([]);
+      }
+    } catch (error) {
+      console.warn('Error fetching profile bookings from database:', error);
+      setUserBookings([]);
+    }
+  };
+
+  // Poll booking history changes and load on dropdown show
+  useEffect(() => {
+    if (showProfile) {
+      fetchUserBookings();
+    }
+  }, [showProfile, user]);
+
+  // Keep history updated if booking turns confirmed in background
+  useEffect(() => {
+    fetchUserBookings();
+  }, [bookingAlert]);
+
+  // Poll reservations to find if any booking has been confirmed in the Supabase database
+  useEffect(() => {
+    if (location.pathname.startsWith('/admin')) return;
+
+    const interval = setInterval(async () => {
+      const lastBookingId = localStorage.getItem('sli_last_booking_id');
+      if (lastBookingId) {
+        const alertShownKey = `sli_booking_alert_shown_${lastBookingId}`;
+        const alertShown = localStorage.getItem(alertShownKey);
+        
+        if (alertShown === 'false') {
+          try {
+            const bookings = await reservationService.getAll();
+            if (bookings) {
+              const booking = bookings.find(b => String(b.id) === String(lastBookingId));
+              
+              if (booking && booking.status === 'Confirmed') {
+                localStorage.setItem(alertShownKey, 'true');
+                setBookingAlert(booking);
+                setSmsAlert(booking);
+                playChime();
+                setTimeout(() => {
+                  playSMSAlert();
+                }, 800); // Play SMS alert sound slightly after chime sound
+              }
+            }
+          } catch (err) {
+            console.warn('Error polling for database booking confirmation:', err);
+          }
+        }
+      }
+    }, 1500);
+
+    return () => clearInterval(interval);
+  }, [location.pathname]);
+
   const handleLogout = () => {
     logout();
     navigate('/');
@@ -110,11 +276,10 @@ const Navbar = () => {
           
           {/* Logo Area */}
           <Link to="/" className="nav-logo-container" style={styles.logoContainer}>
-            <div className="logo-circle-premium logo-pulsing-ring" style={styles.logoCircle}>SL</div>
+            <div className="logo-circle-premium logo-pulsing-ring" style={styles.logoCircle}>SF</div>
             <div style={styles.logoTextWrapper}>
-              {/* <div style={styles.brandTitle}>Sri Laxmi</div> */}
+              <div style={styles.brandTitle}>Sai</div>
               <div style={styles.brandSubtitle}>Fastfoods & Meals</div>
-  
             </div>
           </Link>
 
@@ -123,9 +288,13 @@ const Navbar = () => {
             <NavLink to="/" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>Home</NavLink>
             <NavLink to="/menu" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>Menu</NavLink>
             <NavLink to="/menu?type=online" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>Order Online</NavLink>
-            <NavLink to="/table" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Utensils size={14} /> Table Ordering</span>
-            </NavLink>
+            <button 
+              onClick={() => setIsScannerOpen(true)}
+              className="nav-link-item" 
+              style={{ ...styles.link, background: 'none', border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+            >
+              <Utensils size={14} /> Table Ordering
+            </button>
             <NavLink to="/book-table" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>Book a Table</NavLink>
             <NavLink to="/about" className="nav-link-item" style={({ isActive }) => isActive ? styles.activeLink : styles.link}>About Us</NavLink>
           </div>
@@ -194,6 +363,39 @@ const Navbar = () => {
                       </div>
                       <hr style={styles.divider} />
                       <Link to="/orders" className="dropdown-link-item" style={styles.dropdownLink}>My Orders</Link>
+                      
+                      {/* Booking History in Dropdown */}
+                      <div style={styles.dropdownHistorySection}>
+                        <Link to="/orders?tab=bookings" onClick={() => setShowProfile(false)} className="dropdown-history-title-link" style={styles.dropdownHistoryTitle}>
+                          My Table Bookings &rarr;
+                        </Link>
+                        {userBookings.length > 0 ? (
+                          <div style={styles.dropdownHistoryList}>
+                            {userBookings.map(b => (
+                              <div key={b.id} style={styles.dropdownHistoryItem}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontWeight: '700', color: '#9e2a2b', fontSize: '11px' }}>#{b.id}</span>
+                                  <span className="badge" style={{
+                                    fontSize: '9px',
+                                    padding: '2px 6px',
+                                    borderRadius: '4px',
+                                    backgroundColor: b.status === 'Confirmed' ? '#d1e7dd' : b.status === 'Pending' ? '#fff3cd' : b.status === 'Cancelled' ? '#f8d7da' : '#e2e3e5',
+                                    color: b.status === 'Confirmed' ? '#0f5132' : b.status === 'Pending' ? '#664d03' : b.status === 'Cancelled' ? '#842029' : '#383d41',
+                                    fontWeight: '600'
+                                  }}>{b.status}</span>
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#6e5e5c', marginTop: '2px' }}>
+                                  📅 {b.date} • ⏰ {formatTimeSlot(b.time)}
+                                </div>
+                                <div style={{ fontSize: '10px', color: '#a89c9a' }}>👥 {b.guests} Guests</div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div style={styles.dropdownHistoryEmpty}>No table bookings found</div>
+                        )}
+                      </div>
+
                       <button onClick={handleLogout} className="dropdown-link-item" style={styles.dropdownLogoutBtn}>
                         <LogOut size={14} /> Logout
                       </button>
@@ -206,6 +408,38 @@ const Navbar = () => {
                       <Link to="/orders" className="dropdown-link-item" style={styles.dropdownLink}>
                         Track My Orders
                       </Link>
+
+                      {/* Booking History for Guest */}
+                      <div style={styles.dropdownHistorySection}>
+                        <Link to="/orders?tab=bookings" onClick={() => setShowProfile(false)} className="dropdown-history-title-link" style={styles.dropdownHistoryTitle}>
+                          Recent Table Bookings &rarr;
+                        </Link>
+                        {userBookings.length > 0 ? (
+                          <div style={styles.dropdownHistoryList}>
+                            {userBookings.map(b => (
+                              <div key={b.id} style={styles.dropdownHistoryItem}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontWeight: '700', color: '#9e2a2b', fontSize: '11px' }}>#{b.id}</span>
+                                  <span className="badge" style={{
+                                    fontSize: '9px',
+                                    padding: '2px 6px',
+                                    borderRadius: '4px',
+                                    backgroundColor: b.status === 'Confirmed' ? '#d1e7dd' : b.status === 'Pending' ? '#fff3cd' : b.status === 'Cancelled' ? '#f8d7da' : '#e2e3e5',
+                                    color: b.status === 'Confirmed' ? '#0f5132' : b.status === 'Pending' ? '#664d03' : b.status === 'Cancelled' ? '#842029' : '#383d41',
+                                    fontWeight: '600'
+                                  }}>{b.status}</span>
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#6e5e5c', marginTop: '2px' }}>
+                                  📅 {b.date} • ⏰ {formatTimeSlot(b.time)}
+                                </div>
+                                <div style={{ fontSize: '10px', color: '#a89c9a' }}>👥 {b.guests} Guests</div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div style={styles.dropdownHistoryEmpty}>No bookings on this device</div>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>
@@ -241,9 +475,15 @@ const Navbar = () => {
             <NavLink to="/" style={styles.mobileLink} onClick={closeMenu}>Home</NavLink>
             <NavLink to="/menu" style={styles.mobileLink} onClick={closeMenu}>Menu</NavLink>
             <NavLink to="/menu?type=online" style={styles.mobileLink} onClick={closeMenu}>Order Online</NavLink>
-            <NavLink to="/table" style={styles.mobileLink} onClick={closeMenu}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Utensils size={15} /> Table Ordering</span>
-            </NavLink>
+            <button 
+              onClick={() => {
+                closeMenu();
+                setIsScannerOpen(true);
+              }}
+              style={{ ...styles.mobileLink, background: 'none', border: 'none', cursor: 'pointer', width: '100%', textAlign: 'left', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Utensils size={15} /> Table Ordering
+            </button>
             <NavLink to="/book-table" style={styles.mobileLink} onClick={closeMenu}>Book a Table</NavLink>
             <NavLink to="/about" style={styles.mobileLink} onClick={closeMenu}>About Us</NavLink>
             <NavLink to="/orders" style={styles.mobileLink} onClick={closeMenu}>Track My Orders</NavLink>
@@ -257,6 +497,62 @@ const Navbar = () => {
           </div>
         )}
       </nav>
+
+      {/* Floating Booking Confirmation Alert Toast */}
+      {bookingAlert && (
+        <div style={styles.toastContainer} className="booking-toast-fade-in">
+          <div style={styles.toastCard}>
+            <div style={styles.toastHeader}>
+              <div style={styles.toastPulsingIcon}>🎉</div>
+              <div style={{ flexGrow: 1 }}>
+                <h4 style={styles.toastTitle}>Table Booking Confirmed!</h4>
+                <p style={styles.toastSubtitle}>Booking ID: #{bookingAlert.id}</p>
+              </div>
+              <button onClick={() => setBookingAlert(null)} style={styles.toastCloseBtn} aria-label="Close Notification">
+                <X size={16} />
+              </button>
+            </div>
+            
+            <div style={styles.toastBody}>
+              Hello <strong>{bookingAlert.customerName}</strong>, your table has been booked successfully for:
+              <div style={styles.toastDetails}>
+                <div>📅 Date: <strong>{bookingAlert.date}</strong></div>
+                <div>⏰ Time Slot: <strong>{formatTimeSlot(bookingAlert.time)}</strong></div>
+                {bookingAlert.tableNumber && <div>🍽️ Table: <strong>Table {bookingAlert.tableNumber}</strong></div>}
+                <div>👥 Size: <strong>{bookingAlert.guests} Guests</strong></div>
+              </div>
+              We look forward to serving you!
+            </div>
+            
+            <div style={styles.toastActions}>
+              <button onClick={() => setBookingAlert(null)} style={styles.toastDismissBtn}>
+                Great, Thank You!
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Simulated Phone SMS Alert Banner */}
+      {smsAlert && (
+        <div style={styles.smsAlertContainer} className="sms-banner-slide-down">
+          <div style={styles.smsCard}>
+            <div style={styles.smsHeader}>
+              <span style={{ fontSize: '14px' }}>💬</span>
+              <span style={styles.smsSender}>MESSAGES • NOW</span>
+              <button onClick={() => setSmsAlert(null)} style={styles.smsCloseBtn} aria-label="Dismiss SMS">✕</button>
+            </div>
+            <div style={styles.smsTitle}>SAI-FAST-FOODS</div>
+            <div style={styles.smsBody}>
+              YOU TABLE HAS BOOKED FROM TIME SLOT {formatTimeSlot(smsAlert.time).toUpperCase()} ON TABLE {smsAlert.tableNumber}! DELICIOUS FOOD, GREAT MOMENTS!
+            </div>
+            <div style={styles.smsIndicatorLine}></div>
+          </div>
+        </div>
+      )}
+
+      {/* QR Code camera scanner modal */}
+      <QrScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} />
 
       {/* Premium Search Overlay Modal */}
       {showSearch && (
@@ -736,6 +1032,194 @@ const styles = {
     fontWeight: '600',
     cursor: 'pointer',
     transition: 'all 0.2s ease',
+  },
+  toastContainer: {
+    position: 'fixed',
+    top: '95px',
+    right: '24px',
+    width: '380px',
+    zIndex: 5000,
+  },
+  toastCard: {
+    backgroundColor: '#1c1514',
+    border: '2px solid #d4af37',
+    borderRadius: '12px',
+    boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
+    padding: '20px',
+    color: '#faf6f0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+  },
+  toastHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    borderBottom: '1px solid rgba(255,255,255,0.1)',
+    paddingBottom: '10px',
+  },
+  toastPulsingIcon: {
+    fontSize: '24px',
+    animation: 'icon-pulse 1.5s infinite',
+  },
+  toastTitle: {
+    color: '#ffffff',
+    fontSize: '16px',
+    fontWeight: '700',
+    margin: 0,
+    fontFamily: '"Playfair Display", serif',
+  },
+  toastSubtitle: {
+    color: '#d4af37',
+    fontSize: '11px',
+    fontWeight: '600',
+    margin: '2px 0 0 0',
+  },
+  toastCloseBtn: {
+    background: 'none',
+    border: 'none',
+    color: '#c4b8b6',
+    cursor: 'pointer',
+    padding: '4px',
+    display: 'flex',
+    alignItems: 'center',
+  },
+  toastBody: {
+    fontSize: '13.5px',
+    color: '#dfd5d3',
+    lineHeight: '1.5',
+    textAlign: 'left',
+  },
+  toastDetails: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    border: '1px solid rgba(212, 175, 55, 0.2)',
+    padding: '10px 14px',
+    borderRadius: '8px',
+    margin: '8px 0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    fontSize: '12.5px',
+  },
+  toastActions: {
+    display: 'flex',
+    gap: '8px',
+    marginTop: '6px',
+  },
+  toastDismissBtn: {
+    width: '100%',
+    backgroundColor: '#9e2a2b',
+    color: '#ffffff',
+    border: 'none',
+    padding: '8px 12px',
+    borderRadius: '6px',
+    fontWeight: '700',
+    fontSize: '12.5px',
+    cursor: 'pointer',
+    textAlign: 'center',
+    transition: 'all 0.2s',
+  },
+  dropdownHistorySection: {
+    padding: '10px 4px 6px 4px',
+    borderTop: '1px solid #e8dfd5',
+    borderBottom: '1px solid #e8dfd5',
+    margin: '8px 0',
+    textAlign: 'left',
+  },
+  dropdownHistoryTitle: {
+    fontSize: '11px',
+    fontWeight: '700',
+    color: '#6e5e5c',
+    textTransform: 'uppercase',
+    letterSpacing: '0.5px',
+    marginBottom: '8px',
+    display: 'block',
+  },
+  dropdownHistoryList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+    maxHeight: '150px',
+    overflowY: 'auto',
+    paddingRight: '4px',
+  },
+  dropdownHistoryItem: {
+    padding: '8px',
+    backgroundColor: '#faf6f0',
+    borderRadius: '6px',
+    border: '1px solid #e8dfd5',
+    marginBottom: '2px',
+  },
+  dropdownHistoryEmpty: {
+    fontSize: '12px',
+    color: '#a89c9a',
+    textAlign: 'center',
+    padding: '8px 0',
+    fontStyle: 'italic',
+  },
+  smsAlertContainer: {
+    position: 'fixed',
+    top: '20px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    width: '90%',
+    maxWidth: '400px',
+    zIndex: 6000,
+  },
+  smsCard: {
+    backgroundColor: 'rgba(15, 15, 16, 0.96)',
+    backdropFilter: 'blur(20px)',
+    WebkitBackdropFilter: 'blur(20px)',
+    border: '1.5px solid rgba(255, 255, 255, 0.15)',
+    borderRadius: '16px',
+    boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
+    padding: '12px 16px',
+    color: '#ffffff',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  smsHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
+  smsSender: {
+    fontSize: '10px',
+    fontWeight: '700',
+    color: '#a89c9a',
+    letterSpacing: '1px',
+    marginRight: 'auto',
+    marginLeft: '6px',
+  },
+  smsCloseBtn: {
+    background: 'none',
+    border: 'none',
+    color: '#6e5e5c',
+    fontSize: '12px',
+    cursor: 'pointer',
+  },
+  smsTitle: {
+    fontSize: '14.5px',
+    fontWeight: '800',
+    color: '#ffffff',
+    textAlign: 'left',
+    margin: 0,
+  },
+  smsBody: {
+    fontSize: '13px',
+    color: '#dfd5d3',
+    lineHeight: '1.4',
+    textAlign: 'left',
+  },
+  smsIndicatorLine: {
+    width: '40px',
+    height: '4px',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: '2px',
+    alignSelf: 'center',
+    marginTop: '6px',
   }
 };
 
@@ -830,6 +1314,45 @@ const rawStyles = `
     0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(158, 42, 43, 0.6); }
     70% { transform: scale(1.15); box-shadow: 0 0 0 5px rgba(158, 42, 43, 0); }
     100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(158, 42, 43, 0); }
+  }
+
+  /* Booking Alert Toast Slide-in Animation */
+  .booking-toast-fade-in {
+    animation: toast-slide-in 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards !important;
+  }
+  @keyframes toast-slide-in {
+    from {
+      transform: translateX(120%) scale(0.9);
+      opacity: 0;
+    }
+    to {
+      transform: translateX(0) scale(1);
+      opacity: 1;
+    }
+  }
+
+  /* SMS Banner slide down animation */
+  .sms-banner-slide-down {
+    animation: sms-slide-down 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes sms-slide-down {
+    from {
+      transform: translate(-50%, -150%) scale(0.9);
+      opacity: 0;
+    }
+    to {
+      transform: translate(-50%, 0) scale(1);
+      opacity: 1;
+    }
+  }
+
+  .dropdown-history-title-link {
+    text-decoration: none !important;
+    transition: color 0.2s ease !important;
+  }
+  .dropdown-history-title-link:hover {
+    color: #9e2a2b !important;
+    text-decoration: underline !important;
   }
 `;
 

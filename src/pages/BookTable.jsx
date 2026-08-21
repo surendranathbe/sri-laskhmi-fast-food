@@ -1,5 +1,5 @@
 // src/pages/BookTable.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { reservationService } from '../services/reservationService';
 import { Calendar, Clock, Users, MessageSquare, CheckCircle, ShieldCheck } from 'lucide-react';
@@ -19,37 +19,144 @@ const BookTable = () => {
   const [error, setError] = useState('');
   const [successData, setSuccessData] = useState(null);
 
+  // Table assignment states
+  const [allBookings, setAllBookings] = useState([]);
+  const [selectedTable, setSelectedTable] = useState(null);
+
+  // Define the 10 tables of the hotel with their capacities
+  const hotelTables = [
+    { number: '01', capacity: 2 },
+    { number: '02', capacity: 2 },
+    { number: '03', capacity: 4 },
+    { number: '04', capacity: 4 },
+    { number: '05', capacity: 4 },
+    { number: '06', capacity: 6 },
+    { number: '07', capacity: 6 },
+    { number: '08', capacity: 8 },
+    { number: '09', capacity: 8 },
+    { number: '10', capacity: 10 }
+  ];
+
+  // Poll database table occupancy every 3 seconds to keep status real-time
+  useEffect(() => {
+    const fetchOccupancy = async () => {
+      try {
+        const data = await reservationService.getAll();
+        setAllBookings(data || []);
+      } catch (err) {
+        console.warn('Error fetching table occupancy:', err);
+      }
+    };
+    fetchOccupancy();
+    const interval = setInterval(fetchOccupancy, 3000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Reset selected table if date or time changes
+  useEffect(() => {
+    setSelectedTable(null);
+  }, [date, time, guests]);
+
+  // Real-time polling to update success screen status dynamically
+  useEffect(() => {
+    if (!successData || successData.status !== 'Pending') return;
+
+    const interval = setInterval(async () => {
+      try {
+        const allBookings = await reservationService.getAll();
+        const currentBooking = allBookings.find(r => String(r.id) === String(successData.id));
+        if (currentBooking && currentBooking.status !== 'Pending') {
+          setSuccessData(currentBooking);
+          clearInterval(interval);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }, 1500);
+
+    return () => clearInterval(interval);
+  }, [successData]);
+
+  const formatTimeSlot = (timeValue) => {
+    const slots = {
+      "11:30": "11:30 AM (Lunch)",
+      "12:00": "12:00 PM (Lunch)",
+      "12:30": "12:30 PM (Lunch)",
+      "13:00": "01:00 PM (Lunch)",
+      "13:30": "01:30 PM (Lunch)",
+      "19:00": "07:00 PM (Dinner)",
+      "19:30": "07:30 PM (Dinner)",
+      "20:00": "08:00 PM (Dinner)",
+      "20:30": "08:30 PM (Dinner)",
+      "21:00": "09:00 PM (Dinner)"
+    };
+    return slots[timeValue] || timeValue;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
+    const triggerError = (msg) => {
+      setError(msg);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
     // Validations
-    if (!customerName.trim()) return setError('Please enter your name.');
+    if (!customerName.trim()) return triggerError('Please enter your name.');
     if (!mobileNumber.trim() || mobileNumber.length < 10) {
-      return setError('Please enter a valid 10-digit mobile number.');
+      return triggerError('Please enter a valid 10-digit mobile number.');
     }
-    if (!date) return setError('Please choose a date.');
-    if (!time) return setError('Please choose a time slot.');
+    if (!date) return triggerError('Please choose a date.');
+    if (!time) return triggerError('Please choose a time slot.');
+    if (!selectedTable) {
+      return triggerError('Please click and select an available table from the visual grid.');
+    }
 
     setLoading(true);
 
-    const resData = {
-      customerName,
-      mobileNumber,
-      date,
-      time,
-      guests: parseInt(guests),
-      specialRequest
-    };
+    try {
+      // Fetch latest bookings list to double check availability before saving
+      const freshBookings = await reservationService.getAll();
+      const isOccupied = freshBookings.some(
+        b => String(b.tableNumber) === String(selectedTable) && 
+             b.date === date && 
+             b.time === time && 
+             b.status !== 'Cancelled' && 
+             b.status !== 'Completed'
+      );
 
-    const newRes = await reservationService.create(resData);
+      if (isOccupied) {
+        setLoading(false);
+        setSelectedTable(null);
+        return triggerError('Sorry, this table was just booked by another customer. Please select another available table.');
+      }
 
-    if (newRes) {
-      setSuccessData(newRes);
-    } else {
-      setError('Could not process reservation. Please try again.');
+      const resData = {
+        customerName,
+        mobileNumber,
+        date,
+        time,
+        guests: parseInt(guests),
+        specialRequest,
+        tableNumber: selectedTable
+      };
+
+      const newRes = await reservationService.create(resData);
+
+      if (newRes) {
+        setSuccessData(newRes);
+        localStorage.setItem('sli_last_booking_id', newRes.id);
+        localStorage.setItem(`sli_booking_alert_shown_${newRes.id}`, 'false');
+      } else {
+        setError('Could not process reservation. Please try again.');
+      }
+    } catch (err) {
+      console.error(err);
+      setError('An error occurred during booking. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -79,6 +186,12 @@ const BookTable = () => {
               <span>Reservation ID:</span>
               <strong>#{successData.id}</strong>
             </div>
+            {successData.tableNumber && (
+              <div style={styles.receiptRow}>
+                <span>Assigned Table:</span>
+                <span style={{ fontWeight: '700', color: '#2d6a4f' }}>Table {successData.tableNumber}</span>
+              </div>
+            )}
             <div style={styles.receiptRow}>
               <span>Customer Name:</span>
               <span>{successData.customerName}</span>
@@ -89,7 +202,7 @@ const BookTable = () => {
             </div>
             <div style={styles.receiptRow}>
               <span>Date & Time:</span>
-              <span>{successData.date} @ {successData.time}</span>
+              <span>{successData.date} @ {formatTimeSlot(successData.time)}</span>
             </div>
             <div style={styles.receiptRow}>
               <span>Number of Guests:</span>
@@ -245,15 +358,133 @@ const BookTable = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Table Selection Visualizer Block */}
+              {date && time && (
+                <div style={{ marginTop: '24px', gridColumn: 'span 2' }}>
+                  <h3 style={{ ...styles.formSectionHeading, marginBottom: '6px', color: '#9e2a2b' }}>
+                    3. Choose an Available Table
+                  </h3>
+                  <p style={{ fontSize: '13.5px', color: '#6e5e5c', marginBottom: '14px', textAlign: 'left' }}>
+                    Select one of the green available tables that fits your guest size. Selected: {selectedTable ? <strong>Table {selectedTable}</strong> : 'None'}
+                  </p>
+
+                  {/* Status Legend */}
+                  <div style={{ display: 'flex', gap: '16px', marginBottom: '16px', fontSize: '12px', flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#d1e7dd', border: '1px solid #0f5132' }}></div>
+                      <span>Available</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#fff3cd', border: '1px solid #664d03' }}></div>
+                      <span>Booked (Pending)</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#f8d7da', border: '1px solid #842029' }}></div>
+                      <span>Occupied (Confirmed)</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ width: '12px', height: '12px', borderRadius: '3px', backgroundColor: '#e2e3e5', border: '1px solid #6e5e5c' }}></div>
+                      <span>Too Small</span>
+                    </div>
+                  </div>
+
+                  <div style={styles.tableGrid}>
+                    {hotelTables.map(t => {
+                      const guestCount = parseInt(guests) || 2;
+                      const isTooSmall = t.capacity < guestCount;
+                      
+                      // Check occupancy status
+                      const match = allBookings.find(
+                        b => String(b.tableNumber) === String(t.number) && 
+                             b.date === date && 
+                             b.time === time && 
+                             b.status !== 'Cancelled' && 
+                             b.status !== 'Completed'
+                      );
+
+                      let status = 'Available';
+                      let bgColor = '#d1e7dd';
+                      let borderColor = '#0f5132';
+                      let textColor = '#0f5132';
+                      let isSelectable = !isTooSmall;
+
+                      if (match) {
+                        isSelectable = false;
+                        if (match.status === 'Confirmed') {
+                          status = 'Occupied';
+                          bgColor = '#f8d7da';
+                          borderColor = '#842029';
+                          textColor = '#842029';
+                        } else {
+                          status = 'Booked';
+                          bgColor = '#fff3cd';
+                          borderColor = '#664d03';
+                          textColor = '#664d03';
+                        }
+                      } else if (isTooSmall) {
+                        status = 'Too Small';
+                        bgColor = '#e2e3e5';
+                        borderColor = '#6e5e5c';
+                        textColor = '#6e5e5c';
+                      }
+
+                      const isSelected = selectedTable === t.number;
+                      if (isSelected) {
+                        bgColor = '#2d6a4f';
+                        borderColor = '#1b4332';
+                        textColor = '#ffffff';
+                      }
+
+                      return (
+                        <div
+                          key={t.number}
+                          onClick={() => {
+                            if (isSelectable) {
+                              setSelectedTable(t.number);
+                            }
+                          }}
+                          style={{
+                            ...styles.tableCard,
+                            backgroundColor: bgColor,
+                            borderColor: isSelected ? '#1b4332' : borderColor,
+                            borderWidth: isSelected ? '3px' : '2px',
+                            color: textColor,
+                            cursor: isSelectable ? 'pointer' : 'not-allowed',
+                            opacity: isSelectable ? 1 : 0.65,
+                            transform: isSelected ? 'scale(1.05)' : 'scale(1)',
+                            boxShadow: isSelected ? '0 4px 12px rgba(45, 106, 79, 0.3)' : 'none',
+                          }}
+                          className={`table-select-card ${isSelected ? 'selected' : ''}`}
+                        >
+                          <span style={styles.tableNumberText}>T{t.number}</span>
+                          <span style={styles.tableCapacityText}>Fits {t.capacity}</span>
+                          <span style={{ fontSize: '9px', fontWeight: 'bold', textTransform: 'uppercase', marginTop: '2px' }}>
+                            {status}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !selectedTable}
               className="btn btn-primary"
-              style={styles.submitBtn}
+              style={{
+                ...styles.submitBtn,
+                backgroundColor: !selectedTable ? '#a89c9a' : '#9e2a2b',
+                cursor: !selectedTable ? 'not-allowed' : 'pointer',
+              }}
             >
-              {loading ? 'Submitting Reservation...' : 'Confirm Table Booking Request'}
+              {loading 
+                ? 'Submitting Reservation...' 
+                : !selectedTable 
+                  ? 'Please Select an Available Table Above' 
+                  : 'Confirm Table Booking Request'}
             </button>
           </form>
         </div>
@@ -264,37 +495,28 @@ const BookTable = () => {
 
 const styles = {
   pageContainer: {
-    minHeight: '80vh',
-  },
-  errorBox: {
-    backgroundColor: '#f8d7da',
-    color: '#842029',
-    padding: '12px 16px',
-    borderRadius: '8px',
-    marginBottom: '24px',
-    border: '1px solid #f5c2c7',
-    fontWeight: '600',
-    fontSize: '14px',
-    maxWidth: '800px',
-    margin: '0 auto 24px auto',
+    maxWidth: '900px',
+    margin: '0 auto',
   },
   formCard: {
     backgroundColor: '#ffffff',
-    padding: '32px',
+    padding: '36px',
     borderRadius: '12px',
-    boxShadow: '0 2px 12px rgba(62,39,35,0.06)',
+    boxShadow: '0 4px 20px rgba(62,39,35,0.06)',
     border: '1px solid #e8dfd5',
-    maxWidth: '800px',
-    margin: '0 auto',
   },
   formGrid: {
     display: 'grid',
     gridTemplateColumns: '1fr 1fr',
-    gap: '32px',
+    gap: '36px',
   },
-  formCol: {},
+  formCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
+    textAlign: 'left',
+  },
   formSectionHeading: {
-    fontFamily: '"Playfair Display", serif',
     fontSize: '18px',
     fontWeight: '700',
     borderBottom: '1px solid #e8dfd5',
@@ -373,10 +595,39 @@ const styles = {
     lineHeight: '1.4',
     border: '1px solid rgba(255, 243, 205, 0.5)',
     marginBottom: '24px',
+    textAlign: 'left',
   },
   successActions: {
     display: 'flex',
     gap: '16px',
+  },
+  tableGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(105px, 1fr))',
+    gap: '14px',
+    marginTop: '16px',
+    marginBottom: '24px',
+  },
+  tableCard: {
+    padding: '16px 12px',
+    borderRadius: '8px',
+    border: '2px solid #e8dfd5',
+    textAlign: 'center',
+    cursor: 'pointer',
+    transition: 'all 0.25s ease',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '4px',
+  },
+  tableNumberText: {
+    fontSize: '18px',
+    fontWeight: '800',
+    fontFamily: '"Outfit", sans-serif',
+  },
+  tableCapacityText: {
+    fontSize: '11px',
   }
 };
 

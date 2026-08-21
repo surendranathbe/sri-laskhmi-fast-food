@@ -1,5 +1,5 @@
 // src/services/reservationService.js
-import api from './api';
+import api, { supabaseApi, SUPABASE_ANON_KEY } from './api';
 
 const defaultReservations = [
   {
@@ -10,7 +10,7 @@ const defaultReservations = [
     time: '19:30',
     guests: 4,
     specialRequest: 'Window seat if possible',
-    status: 'Pending', // Pending, Confirmed, Completed, Cancelled
+    status: 'Pending',
     timeCreated: new Date(Date.now() - 60 * 60 * 1000).toISOString()
   },
   {
@@ -39,53 +39,124 @@ const saveMockReservations = (res) => {
   localStorage.setItem('sli_reservations', JSON.stringify(res));
 };
 
+const isSupabaseConfigured = () => {
+  return SUPABASE_ANON_KEY && SUPABASE_ANON_KEY !== 'YOUR_SUPABASE_ANON_KEY_HERE';
+};
+
+// Map React camelCase properties to database snake_case columns
+const mapToDb = (data) => ({
+  customer_name: data.customerName,
+  mobile_number: data.mobileNumber,
+  booking_date: data.date,
+  booking_time: data.time,
+  guests: parseInt(data.guests),
+  special_request: data.specialRequest || '',
+  status: data.status || 'Pending'
+});
+
+// Map snake_case database columns back to camelCase frontend properties
+const mapToFrontend = (data) => ({
+  id: data.id,
+  customerName: data.customer_name || data.customerName,
+  mobileNumber: data.mobile_number || data.mobileNumber,
+  date: data.booking_date || data.date,
+  time: data.booking_time || data.time,
+  guests: data.guests,
+  specialRequest: data.special_request || data.specialRequest,
+  status: data.status,
+  timeCreated: data.created_at || data.timeCreated || new Date().toISOString()
+});
+
 export const reservationService = {
   create: async (resData) => {
-    try {
-      // Future API Call:
-      // const response = await api.post('/reservations', resData);
-      // return response.data;
-      const reservations = getMockReservations();
-      const newId = 'RES' + (100 + reservations.length + 1);
-      const newRes = {
-        ...resData,
-        id: newId,
-        status: 'Pending',
-        timeCreated: new Date().toISOString()
-      };
-      const updated = [newRes, ...reservations];
-      saveMockReservations(updated);
-      return newRes;
-    } catch (error) {
-      console.error(error);
-      return null;
+    if (isSupabaseConfigured()) {
+      try {
+        const dbPayload = mapToDb(resData);
+        const response = await supabaseApi.post('/booked_tables', dbPayload);
+        if (response && response.data) {
+          const inserted = Array.isArray(response.data) ? response.data[0] : response.data;
+          return mapToFrontend(inserted);
+        }
+      } catch (error) {
+        console.error('Supabase DB Insert Error:', error.response?.data || error.message);
+      }
+    } else {
+      console.info('Supabase Anon Key not set. Saving reservation to mock local storage.');
     }
+    
+    // Local Fallback
+    const reservations = getMockReservations();
+    const newId = 'RES' + (100 + reservations.length + 1);
+    const newRes = {
+      ...resData,
+      id: newId,
+      status: 'Pending',
+      timeCreated: new Date().toISOString()
+    };
+    const updated = [newRes, ...reservations];
+    saveMockReservations(updated);
+    return newRes;
   },
 
   getAll: async () => {
-    try {
-      // Future API Call:
-      // const response = await api.get('/admin/reservations');
-      // return response.data;
-      return getMockReservations();
-    } catch (error) {
-      console.warn('API error, using local data', error);
-      return getMockReservations();
+    if (isSupabaseConfigured()) {
+      try {
+        // Run migration block: if we have local bookings in localStorage, upload them to Supabase once
+        const localRes = localStorage.getItem('sli_reservations');
+        if (localRes) {
+          const localList = JSON.parse(localRes);
+          // Find user-entered bookings (ignore default seed mock IDs)
+          const customBookings = localList.filter(
+            r => r.id !== 'RES101' && r.id !== 'RES102'
+          );
+          
+          if (customBookings.length > 0) {
+            console.log('Found offline bookings. Migrating to Supabase database...', customBookings);
+            for (const r of customBookings) {
+              try {
+                const dbPayload = mapToDb(r);
+                await supabaseApi.post('/booked_tables', dbPayload);
+              } catch (e) {
+                console.warn('Migration failed for booking ID:', r.id, e.response?.data || e.message);
+              }
+            }
+            // Clear local storage list to prevent re-migration
+            localStorage.removeItem('sli_reservations');
+          }
+        }
+      } catch (migrationErr) {
+        console.warn('Auto-migration error:', migrationErr);
+      }
+
+      try {
+        const response = await supabaseApi.get('/booked_tables?order=created_at.desc');
+        if (response && response.data) {
+          const list = Array.isArray(response.data) ? response.data : [response.data];
+          return list.map(mapToFrontend);
+        }
+      } catch (error) {
+        console.error('Supabase DB Select Error:', error.response?.data || error.message);
+      }
     }
+    return getMockReservations();
   },
 
   updateStatus: async (id, status) => {
-    try {
-      // Future API Call:
-      // const response = await api.put(`/admin/reservations/${id}/status`, { status });
-      // return response.data;
-      const reservations = getMockReservations();
-      const updated = reservations.map((r) => (r.id === id ? { ...r, status } : r));
-      saveMockReservations(updated);
-      return updated.find((r) => r.id === id) || null;
-    } catch (error) {
-      console.error(error);
-      return null;
+    if (isSupabaseConfigured()) {
+      try {
+        const response = await supabaseApi.patch(`/booked_tables?id=eq.${id}`, { status });
+        if (response && response.data) {
+          const updated = Array.isArray(response.data) ? response.data[0] : response.data;
+          return mapToFrontend(updated);
+        }
+      } catch (error) {
+        console.error('Supabase DB Update Error:', error.response?.data || error.message);
+      }
     }
+
+    const reservations = getMockReservations();
+    const updated = reservations.map((r) => (r.id === id ? { ...r, status } : r));
+    saveMockReservations(updated);
+    return updated.find((r) => r.id === id) || null;
   }
 };

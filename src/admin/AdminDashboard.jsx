@@ -27,7 +27,7 @@ export const AdminLayout = ({ children }) => {
     { to: '/admin/tables', label: 'Tables', icon: QrCode },
     { to: '/admin/menu', label: 'Menu CRUD', icon: Menu },
     { to: '/admin/customers', label: 'Customers', icon: Users },
-    { to: '/admin/reservations', label: 'Reservations', icon: CalendarDays },
+    { to: '/admin/booked-tables', label: 'Booked Tables', icon: CalendarDays },
     { to: '/admin/reports', label: 'Reports', icon: BarChart3 }
   ];
 
@@ -260,14 +260,14 @@ const AdminDashboard = () => {
 
           {/* Recent Reservations List */}
           <div style={styles.activityCard}>
-            <h3 style={styles.activityTitle}>Upcoming Table Reservations</h3>
+            <h3 style={styles.activityTitle}>Recent Table Bookings</h3>
             <div style={styles.list}>
               {reservations.slice(0, 5).map((r) => (
                 <div key={r.id} style={styles.listItem}>
                   <div>
                     <strong>{r.customerName}</strong>
                     <div style={{ fontSize: '13px', color: '#6e5e5c' }}>
-                      Guests: {r.guests} • {r.date} @ {r.time}
+                      Guests: {r.guests} • {r.date} • {r.time}
                     </div>
                   </div>
                   <div>
@@ -275,9 +275,9 @@ const AdminDashboard = () => {
                   </div>
                 </div>
               ))}
-              {reservations.length === 0 && <p style={{ color: '#6e5e5c', textAlign: 'center', padding: '12px' }}>No reservations.</p>}
+              {reservations.length === 0 && <p style={{ color: '#6e5e5c', textAlign: 'center', padding: '12px' }}>No bookings yet.</p>}
             </div>
-            <NavLink to="/admin/reservations" style={styles.viewAllLink}>View Reservations &rarr;</NavLink>
+            <NavLink to="/admin/booked-tables" style={styles.viewAllLink}>View Booked Tables &rarr;</NavLink>
           </div>
         </div>
       </div>

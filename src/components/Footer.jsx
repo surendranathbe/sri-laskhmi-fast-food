@@ -10,9 +10,9 @@ const Footer = () => {
         {/* Brand Information */}
         <div style={styles.brandCol}>
           <Link to="/" style={styles.logoContainer}>
-            <div style={styles.logoCircle}>SL</div>
+            <div style={styles.logoCircle}>SF</div>
             <div>
-              <div style={styles.brandTitle}>Sri Laxmi</div>
+              <div style={styles.brandTitle}>Sai</div>
               <div style={styles.brandSubtitle}>Fastfoods & Meals</div>
             </div>
           </Link>
@@ -76,7 +76,7 @@ const Footer = () => {
       {/* Bottom Bar */}
       <div className="container" style={styles.bottomBar}>
         <p style={styles.copyright}>
-          &copy; {new Date().getFullYear()} Sri Laxmi Fastfoods & Meals. All rights reserved.
+          &copy; {new Date().getFullYear()} Sai Fast Foods & Meals. All rights reserved.
         </p>
         <p style={styles.credits}>
           Made with <Heart size={14} fill="#9e2a2b" color="#9e2a2b" style={{ display: 'inline', verticalAlign: 'middle' }} /> in Kandukur

@@ -6,6 +6,7 @@ import { menuService } from '../services/menuService';
 import FoodCard from '../components/FoodCard';
 import Loading from '../components/Loading';
 import EmptyState from '../components/EmptyState';
+import QrScannerModal from '../components/QrScannerModal';
 import { QrCode, ShoppingBag, Search, Leaf, Flame, ArrowRight } from 'lucide-react';
 
 const TableOrder = () => {
@@ -19,6 +20,7 @@ const TableOrder = () => {
   const [selectedCategory, setSelectedCategory] = useState('All');
   
   const [vegOnly, setVegOnly] = useState(false);
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
 
   const categories = ['All', 'Breakfast', 'Lunch', 'Fast Food', 'Beverages'];
 
@@ -61,27 +63,48 @@ const TableOrder = () => {
           <p style={{ ...styles.bannerDesc, maxWidth: '600px', margin: '0 auto 24px auto' }}>
             To place an order directly from your table, please scan the QR code located on your table, or select your table number below to try the digital dining demo.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'center' }}>
-            {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'].map((num) => (
-              <button
-                key={num}
-                onClick={() => navigate(`/table/${num}`)}
-                className="btn"
-                style={{
-                  backgroundColor: '#9e2a2b',
-                  color: '#ffffff',
-                  fontWeight: '600',
-                  padding: '10px 20px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                Table {num}
-              </button>
-            ))}
+
+          <button
+            onClick={() => setIsScannerOpen(true)}
+            className="btn btn-secondary"
+            style={{
+              marginBottom: '32px',
+              padding: '12px 28px',
+              borderRadius: '50px',
+              fontSize: '16px',
+              boxShadow: '0 4px 15px rgba(212, 175, 55, 0.3)',
+              cursor: 'pointer',
+              border: 'none',
+            }}
+          >
+            <QrCode size={18} /> Open Camera QR Scanner
+          </button>
+
+          <div style={{ borderTop: '1px dashed rgba(255,255,255,0.2)', margin: '24px 0', padding: '24px 0 0 0' }}>
+            <p style={{ ...styles.bannerDesc, fontSize: '13px', marginBottom: '16px' }}>OR CHOOSE A DEMO TABLE NUMBER:</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'center' }}>
+              {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10'].map((num) => (
+                <button
+                  key={num}
+                  onClick={() => navigate(`/table/${num}`)}
+                  className="btn"
+                  style={{
+                    backgroundColor: '#9e2a2b',
+                    color: '#ffffff',
+                    fontWeight: '600',
+                    padding: '10px 20px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Table {num}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
+        <QrScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} />
       </div>
     );
   }
