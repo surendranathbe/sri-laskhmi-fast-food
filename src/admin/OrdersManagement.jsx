@@ -4,9 +4,12 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { orderService } from '../services/orderService';
 import { AdminLayout } from './AdminDashboard';
+import { getPaymentIcon } from '../pages/Checkout';
 import Loading from '../components/Loading';
 import EmptyState from '../components/EmptyState';
-import { ShoppingBag, Eye, Edit2, AlertCircle } from 'lucide-react';
+import { ShoppingBag, Eye, AlertCircle, User } from 'lucide-react';
+
+const deliveryPartners = ['Ramesh', 'Suresh', 'Naresh', 'Mahesh', 'Kiran'];
 
 const OrdersManagement = () => {
   const { user } = useAuth();
@@ -15,32 +18,109 @@ const OrdersManagement = () => {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState('All');
   const [selectedOrder, setSelectedOrder] = useState(null); // Modal details view
+  const [tick, setTick] = useState(0);
 
   // Guard routing
   if (!user || user.role !== 'admin') {
     return <Navigate to="/admin" replace />;
   }
 
-  const fetchOrders = async () => {
-    setLoading(true);
+  const fetchOrders = async (silent = false) => {
+    if (!silent) setLoading(true);
     const data = await orderService.getAll();
     setOrders(data || []);
-    setLoading(false);
+    if (!silent) setLoading(false);
   };
 
   useEffect(() => {
     fetchOrders();
+
+    // Poll orders every 3 seconds
+    const interval = setInterval(() => {
+      fetchOrders(true);
+    }, 3000);
+    return () => clearInterval(interval);
   }, []);
+
+  // Tick every second to update countdowns
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTick(prev => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const getPrepCountdownText = (order) => {
+    if (!order.acceptedTime) return null;
+    const elapsedSec = (Date.now() - new Date(order.acceptedTime).getTime()) / 1000;
+    
+    if (order.status === 'ACCEPTED') {
+      const remaining = Math.max(0, 120 - elapsedSec);
+      if (remaining <= 0) return null;
+      const mins = Math.floor(remaining / 60);
+      const secs = Math.floor(remaining % 60);
+      return `Prep in ${mins}m ${secs}s`;
+    } else if (order.status === 'PREPARING') {
+      const remaining = Math.max(0, 300 - elapsedSec);
+      if (remaining <= 0) return null;
+      const mins = Math.floor(remaining / 60);
+      const secs = Math.floor(remaining % 60);
+      return `Ready in ${mins}m ${secs}s`;
+    }
+    return null;
+  };
+
+  const getPaymentStatusInfo = (paymentOption, paymentStatus, orderStatus) => {
+    const isCOD = paymentOption?.toLowerCase().includes('cash on delivery') || paymentOption?.toLowerCase().includes('cod');
+    const isCompleted = paymentStatus === 'Completed' || paymentStatus === 'Successful' || orderStatus === 'DELIVERED';
+    
+    if (isCOD) {
+      if (isCompleted) {
+        return { text: 'Completed', type: 'success' };
+      }
+      return { text: paymentStatus || 'Pending', type: 'warning' };
+    } else {
+      // online payment
+      if (isCompleted) {
+        return { text: 'Payment is Done', type: 'success' };
+      }
+      if (paymentStatus === 'Failed') {
+        return { text: 'Failed', type: 'danger' };
+      }
+      return { text: paymentStatus || 'Pending', type: 'warning' };
+    }
+  };
 
   const handleStatusChange = async (id, newStatus) => {
     const updated = await orderService.updateStatus(id, newStatus);
     if (updated) {
-      // Re-fetch or locally modify the array
       setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus } : o));
       if (selectedOrder && selectedOrder.id === id) {
         setSelectedOrder(prev => ({ ...prev, status: newStatus }));
       }
     }
+  };
+
+  const handleDeliveryPartnerChange = async (id, partnerName) => {
+    const updated = await orderService.updateDeliveryPartner(id, partnerName);
+    if (updated) {
+      setOrders(prev => prev.map(o => o.id === id ? { ...o, deliveryPartner: partnerName } : o));
+      if (selectedOrder && selectedOrder.id === id) {
+        setSelectedOrder(prev => ({ ...prev, deliveryPartner: partnerName }));
+      }
+    }
+  };
+
+  // Helper to calculate a partner's active delivery count
+  const getActiveDeliveryCount = (partnerName, currentOrderId, allOrders) => {
+    if (!partnerName) return 0;
+    return allOrders.filter(o => 
+      o.id !== currentOrderId && 
+      o.deliveryPartner === partnerName && 
+      o.orderType === 'Delivery' && 
+      o.status !== 'DELIVERED' && 
+      o.status !== 'CANCELLED'
+    ).length;
   };
 
   const getStatusBadgeClass = (status) => {
@@ -100,9 +180,11 @@ const OrdersManagement = () => {
                   <th style={styles.th}>Type</th>
                   <th style={styles.th}>Customer</th>
                   <th style={styles.th}>Amount</th>
+                  <th style={styles.th}>Payment</th>
                   <th style={styles.th}>Status</th>
                   <th style={styles.th}>Time</th>
                   <th style={styles.th}>Actions</th>
+                  <th style={styles.th}>Delivery Partner</th>
                 </tr>
               </thead>
               <tbody>
@@ -118,10 +200,45 @@ const OrdersManagement = () => {
                       <div style={{ fontSize: '12px', color: '#a89c9a' }}>{o.mobileNumber}</div>
                     </td>
                     <td style={{ ...styles.td, fontWeight: '700' }}>₹{o.total}</td>
+                    <td style={{ ...styles.td, minWidth: '165px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' }}>
+                        {getPaymentIcon(o.paymentOption, 14)}
+                        <span style={{ fontWeight: '700', fontSize: '13px', color: '#2e1e1c' }}>
+                          {o.paymentOption}
+                        </span>
+                      </div>
+                      <div style={{ marginTop: '4px' }}>
+                        {(() => {
+                          const info = getPaymentStatusInfo(o.paymentOption, o.paymentStatus, o.status);
+                          return (
+                            <span style={{
+                              display: 'inline-block',
+                              fontSize: '10px',
+                              fontWeight: '800',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.5px',
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              backgroundColor: info.type === 'success' ? '#d1e7dd' : info.type === 'danger' ? '#f8d7da' : '#fff3cd',
+                              color: info.type === 'success' ? '#0f5132' : info.type === 'danger' ? '#842029' : '#664d03',
+                            }}>
+                              {info.text}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    </td>
                     <td style={styles.td}>
-                      <span className={`badge ${getStatusBadgeClass(o.status)}`}>
-                        {o.status.replace(/_/g, ' ')}
-                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <span className={`badge ${getStatusBadgeClass(o.status)}`}>
+                          {o.status.replace(/_/g, ' ')}
+                        </span>
+                        {getPrepCountdownText(o) && (
+                          <span style={{ fontSize: '11px', color: '#be292b', fontWeight: '600', fontStyle: 'italic' }}>
+                            {getPrepCountdownText(o)}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td style={{ ...styles.td, fontSize: '13px', color: '#6e5e5c' }}>
                       {new Date(o.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
@@ -137,20 +254,116 @@ const OrdersManagement = () => {
                           <Eye size={14} />
                         </button>
                         
-                        <select
-                          value={o.status}
-                          onChange={(e) => handleStatusChange(o.id, e.target.value)}
-                          style={styles.statusSelect}
-                        >
-                          <option value="NEW">New</option>
-                          <option value="ACCEPTED">Accept</option>
-                          <option value="PREPARING">Preparing</option>
-                          <option value="READY">Ready</option>
-                          <option value="OUT_FOR_DELIVERY">Out for Delivery</option>
-                          <option value="DELIVERED">Delivered</option>
-                          <option value="CANCELLED">Cancel</option>
-                        </select>
+                        {o.status === 'NEW' && (
+                          <select
+                            value={o.status}
+                            onChange={(e) => handleStatusChange(o.id, e.target.value)}
+                            style={styles.statusSelect}
+                          >
+                            <option value="NEW">New</option>
+                            <option value="ACCEPTED">Accept</option>
+                            <option value="CANCELLED">Cancel</option>
+                          </select>
+                        )}
+
+                        {o.status === 'READY' && o.orderType !== 'Delivery' && (
+                          <button
+                            onClick={() => handleStatusChange(o.id, 'DELIVERED')}
+                            className="btn btn-primary"
+                            style={{ ...styles.actionBtn, padding: '4px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                          >
+                            Serve Dine-in
+                          </button>
+                        )}
+
+                        {o.status === 'OUT_FOR_DELIVERY' && (
+                          <button
+                            onClick={() => handleStatusChange(o.id, 'DELIVERED')}
+                            className="btn btn-primary"
+                            style={{ ...styles.actionBtn, padding: '4px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                          >
+                            Mark Delivered
+                          </button>
+                        )}
                       </div>
+                    </td>
+                    <td style={styles.td}>
+                      {o.orderType === 'Delivery' ? (
+                        (o.status === 'NEW' || o.status === 'ACCEPTED' || o.status === 'PREPARING') ? (
+                          <select
+                            disabled
+                            value=""
+                            style={{ ...styles.partnerSelect, color: '#a89c9a', borderColor: '#e8dfd5' }}
+                          >
+                            <option value="">-- Wait for Ready --</option>
+                          </select>
+                        ) : o.status === 'READY' ? (
+                          <select
+                            value={o.deliveryPartner || ''}
+                            onChange={(e) => handleDeliveryPartnerChange(o.id, e.target.value)}
+                            style={{
+                              ...styles.partnerSelect,
+                              color: o.deliveryPartner 
+                                ? (getActiveDeliveryCount(o.deliveryPartner, o.id, orders) > 0 ? '#be292b' : '#2d6a4f')
+                                : '#a89c9a',
+                              fontWeight: o.deliveryPartner ? '700' : 'normal',
+                              borderColor: '#e8dfd5'
+                            }}
+                          >
+                            <option value="">-- Assign Partner --</option>
+                            {deliveryPartners.map(p => {
+                              const isBusy = getActiveDeliveryCount(p, o.id, orders) > 0;
+                              const isCurrentlyAssignedHere = o.deliveryPartner === p;
+                              
+                              return (
+                                <option 
+                                  key={p} 
+                                  value={p}
+                                  disabled={isBusy && !isCurrentlyAssignedHere}
+                                  style={{ 
+                                    color: isBusy && !isCurrentlyAssignedHere ? '#be292b' : '#2d6a4f',
+                                    fontWeight: '600'
+                                  }}
+                                >
+                                  {isBusy && !isCurrentlyAssignedHere 
+                                    ? `🔴 ${p} — On Delivery` 
+                                    : `🟢 ${p} — Available`}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        ) : (
+                          o.deliveryPartner ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <User size={13} style={{ color: '#6e5e5c' }} />
+                                <span style={{ fontWeight: '700', fontSize: '13px', color: '#2e1e1c' }}>
+                                  {o.deliveryPartner}
+                                </span>
+                              </div>
+                              <div>
+                                <span style={{
+                                  display: 'inline-block',
+                                  fontSize: '10px',
+                                  fontWeight: '800',
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.5px',
+                                  padding: '2px 6px',
+                                  borderRadius: '4px',
+                                  backgroundColor: o.status === 'DELIVERED' ? '#e2f0d9' : '#fbebeb',
+                                  color: o.status === 'DELIVERED' ? '#2d6a4f' : '#be292b',
+                                }}>
+                                  {o.status === 'DELIVERED' ? '🟢 Completed' : '🔴 On Delivery'}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <span style={{ color: '#a89c9a', fontSize: '13px' }}>Unassigned</span>
+                          )
+                        )
+                      ) : (
+                        <span style={{ color: '#a89c9a', fontSize: '13px' }}>—</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -186,10 +399,43 @@ const OrdersManagement = () => {
                   )}
                 </div>
                 <div>
-                  <h4 style={styles.sectionTitle}>Payment Summary</h4>
-                  <p><strong>Method:</strong> {selectedOrder.paymentOption}</p>
-                  <p><strong>Payment Status:</strong> {selectedOrder.paymentStatus}</p>
+                  <h4 style={styles.sectionTitle}>Payment & Delivery</h4>
+                  <p>
+                    <strong>Method: </strong>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', fontWeight: 'bold' }}>
+                      {getPaymentIcon(selectedOrder.paymentOption, 14)}
+                      <span style={{ marginLeft: '4px' }}>{selectedOrder.paymentOption}</span>
+                    </span>
+                  </p>
+                  <p>
+                    <strong>Payment Status: </strong>
+                    {(() => {
+                      const info = getPaymentStatusInfo(selectedOrder.paymentOption, selectedOrder.paymentStatus, selectedOrder.status);
+                      return (
+                        <span className={`badge ${info.type === 'success' ? 'badge-success' : info.type === 'danger' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '11px', textTransform: 'capitalize', padding: '3px 8px', borderRadius: '4px' }}>
+                          {info.text}
+                        </span>
+                      );
+                    })()}
+                  </p>
                   <p><strong>Placed:</strong> {new Date(selectedOrder.time).toLocaleString()}</p>
+                  {selectedOrder.gatewayOrderId && <p><strong>Gateway Order ID:</strong> <span style={{ fontFamily: 'monospace', fontSize: '12px' }}>{selectedOrder.gatewayOrderId}</span></p>}
+                  {selectedOrder.transactionId && <p><strong>Transaction ID:</strong> <span style={{ fontFamily: 'monospace', fontSize: '12px' }}>{selectedOrder.transactionId}</span></p>}
+                  {selectedOrder.orderType === 'Delivery' && (
+                    <p>
+                      <strong>Delivery Partner: </strong> 
+                      <span style={{ 
+                        color: selectedOrder.deliveryPartner 
+                          ? (getActiveDeliveryCount(selectedOrder.deliveryPartner, selectedOrder.id, orders) > 0 ? '#be292b' : '#2d6a4f')
+                          : '#a89c9a',
+                        fontWeight: '700'
+                      }}>
+                        {selectedOrder.deliveryPartner 
+                          ? `${selectedOrder.deliveryPartner} (${getActiveDeliveryCount(selectedOrder.deliveryPartner, selectedOrder.id, orders) > 0 ? 'On Delivery' : 'Available'})`
+                          : 'Not Assigned'}
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -299,6 +545,15 @@ const styles = {
     backgroundColor: '#ffffff',
     cursor: 'pointer',
     color: '#2e1e1c',
+  },
+  partnerSelect: {
+    padding: '6px 10px',
+    borderRadius: '6px',
+    border: '1px solid #e8dfd5',
+    fontSize: '12px',
+    backgroundColor: '#ffffff',
+    cursor: 'pointer',
+    outline: 'none',
   },
   modalOverlay: {
     position: 'fixed',

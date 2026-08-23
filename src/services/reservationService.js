@@ -51,7 +51,8 @@ const mapToDb = (data) => ({
   booking_time: data.time,
   guests: parseInt(data.guests),
   special_request: data.specialRequest || '',
-  status: data.status || 'Pending'
+  status: data.status || 'Pending',
+  table_number: data.tableNumber
 });
 
 // Map snake_case database columns back to camelCase frontend properties
@@ -64,6 +65,7 @@ const mapToFrontend = (data) => ({
   guests: data.guests,
   specialRequest: data.special_request || data.specialRequest,
   status: data.status,
+  tableNumber: data.table_number || data.tableNumber,
   timeCreated: data.created_at || data.timeCreated || new Date().toISOString()
 });
 

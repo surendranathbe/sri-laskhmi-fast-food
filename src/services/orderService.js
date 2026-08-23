@@ -45,13 +45,87 @@ const defaultOrders = [
   }
 ];
 
+const checkAndProgressOrders = (orders) => {
+  if (!Array.isArray(orders)) return [];
+  let changed = false;
+  const now = Date.now();
+  
+  try {
+    const updatedOrders = orders.map((o) => {
+      if (!o || typeof o !== 'object') return o;
+      let updatedOrder = { ...o };
+      let orderChanged = false;
+      
+      if (updatedOrder.status === 'ACCEPTED') {
+        if (!updatedOrder.acceptedTime) {
+          updatedOrder.acceptedTime = new Date().toISOString();
+          orderChanged = true;
+        }
+        
+        const elapsedSec = (now - new Date(updatedOrder.acceptedTime).getTime()) / 1000;
+        if (elapsedSec >= 120) {
+          updatedOrder.status = 'PREPARING';
+          updatedOrder.preparingTime = new Date().toISOString();
+          orderChanged = true;
+        }
+      }
+      
+      if (updatedOrder.status === 'PREPARING') {
+        if (updatedOrder.acceptedTime) {
+          const elapsedSec = (now - new Date(updatedOrder.acceptedTime).getTime()) / 1000;
+          if (elapsedSec >= 300) { // 5 minutes total from accepted
+            updatedOrder.status = 'READY';
+            orderChanged = true;
+          }
+        } else {
+          if (!updatedOrder.preparingTime) {
+            updatedOrder.preparingTime = new Date().toISOString();
+            orderChanged = true;
+          }
+          const elapsedSec = (now - new Date(updatedOrder.preparingTime).getTime()) / 1000;
+          if (elapsedSec >= 180) { // 3 minutes from preparing
+            updatedOrder.status = 'READY';
+            orderChanged = true;
+          }
+        }
+      }
+      
+      if (orderChanged) {
+        changed = true;
+        return updatedOrder;
+      }
+      return o;
+    });
+    
+    if (changed) {
+      saveMockOrders(updatedOrders);
+    }
+    return updatedOrders;
+  } catch (error) {
+    console.error('Error in checkAndProgressOrders:', error);
+    return orders;
+  }
+};
+
 const getMockOrders = () => {
   const localOrders = localStorage.getItem('sli_orders');
+  let parsedOrders = [];
   if (!localOrders) {
     localStorage.setItem('sli_orders', JSON.stringify(defaultOrders));
-    return defaultOrders;
+    parsedOrders = defaultOrders;
+  } else {
+    try {
+      parsedOrders = JSON.parse(localOrders);
+      if (!Array.isArray(parsedOrders)) {
+        throw new Error('Parsed orders is not an array');
+      }
+    } catch (e) {
+      console.error('Failed to parse sli_orders, resetting to default:', e);
+      localStorage.setItem('sli_orders', JSON.stringify(defaultOrders));
+      parsedOrders = defaultOrders;
+    }
   }
-  return JSON.parse(localOrders);
+  return checkAndProgressOrders(parsedOrders);
 };
 
 const saveMockOrders = (orders) => {
@@ -71,7 +145,9 @@ export const orderService = {
         id: newId,
         status: 'NEW',
         time: new Date().toISOString(),
-        paymentStatus: orderData.paymentOption === 'Online Payment' ? 'Completed' : 'Pending'
+        paymentStatus: orderData.paymentStatus || (orderData.paymentOption === 'Cash on Delivery (COD)' ? 'Pending' : 'Successful'),
+        gatewayOrderId: orderData.gatewayOrderId || null,
+        transactionId: orderData.transactionId || null
       };
       const updatedOrders = [newOrder, ...orders];
       saveMockOrders(updatedOrders);
@@ -89,8 +165,8 @@ export const orderService = {
       // return response.data;
       return getMockOrders();
     } catch (error) {
-      console.warn('API error, using local data', error);
-      return getMockOrders();
+      console.warn('API error, returning empty array', error);
+      return [];
     }
   },
 
@@ -113,12 +189,107 @@ export const orderService = {
       // const response = await api.put(`/admin/orders/${id}/status`, { status });
       // return response.data;
       const orders = getMockOrders();
-      const updated = orders.map((o) => (o.id === id ? { ...o, status } : o));
+      const updated = orders.map((o) => {
+        if (o.id === id) {
+          const updateObj = { ...o, status };
+          if (status === 'ACCEPTED') {
+            updateObj.acceptedTime = new Date().toISOString();
+          }
+          if (status === 'DELIVERED') {
+            updateObj.paymentStatus = 'Completed';
+          }
+          return updateObj;
+        }
+        return o;
+      });
       saveMockOrders(updated);
       return updated.find((o) => o.id === id) || null;
     } catch (error) {
       console.error(error);
       return null;
+    }
+  },
+
+  updateDeliveryPartner: async (id, deliveryPartner) => {
+    try {
+      const orders = getMockOrders();
+      const updated = orders.map((o) => {
+        if (o.id === id) {
+          const updateObj = { ...o, deliveryPartner };
+          // Auto transition READY to OUT_FOR_DELIVERY when delivery partner is assigned
+          if (o.status === 'READY' && deliveryPartner) {
+            updateObj.status = 'OUT_FOR_DELIVERY';
+          }
+          return updateObj;
+        }
+        return o;
+      });
+      saveMockOrders(updated);
+      return updated.find((o) => o.id === id) || null;
+    } catch (error) {
+      console.error(error);
+      return null;
+    }
+  },
+
+  requestTableBill: async (tableNumber) => {
+    try {
+      const orders = getMockOrders();
+      const updated = orders.map((o) => {
+        if (o.tableNumber === tableNumber && o.orderType === 'Dine-in' && o.status !== 'COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'CANCELLED') {
+          return { ...o, status: 'BILL_REQUESTED' };
+        }
+        return o;
+      });
+      saveMockOrders(updated);
+      return true;
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
+  },
+
+  generateTableBill: async (tableNumber) => {
+    try {
+      const orders = getMockOrders();
+      const updated = orders.map((o) => {
+        if (o.tableNumber === tableNumber && o.orderType === 'Dine-in' && o.status !== 'COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'CANCELLED') {
+          return { ...o, status: 'BILL_GENERATED' };
+        }
+        return o;
+      });
+      saveMockOrders(updated);
+      return true;
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
+  },
+
+  completeTableOrders: async (tableNumber) => {
+    try {
+      const orders = getMockOrders();
+      const updated = orders.map((o) => {
+        if (o.tableNumber === tableNumber && o.orderType === 'Dine-in' && o.status !== 'COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'CANCELLED') {
+          return { ...o, status: 'COMPLETED', paymentStatus: 'Completed' };
+        }
+        return o;
+      });
+      saveMockOrders(updated);
+      
+      // Also clear active QR tables session once bill is fully completed/paid!
+      const activeTablesJson = localStorage.getItem('sli_active_tables');
+      if (activeTablesJson) {
+        let activeTables = JSON.parse(activeTablesJson);
+        delete activeTables[tableNumber];
+        localStorage.setItem('sli_active_tables', JSON.stringify(activeTables));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'sli_active_tables' }));
+      }
+      
+      return true;
+    } catch (error) {
+      console.error(error);
+      return false;
     }
   }
 };

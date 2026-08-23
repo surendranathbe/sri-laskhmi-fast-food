@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { orderService } from '../services/orderService';
+import { getPaymentIcon } from './Checkout';
 import { useAuth } from '../context/AuthContext';
 import { reservationService } from '../services/reservationService';
 import OrderStatus from '../components/OrderStatus';
@@ -10,8 +11,22 @@ import EmptyState from '../components/EmptyState';
 import { 
   Search, ShoppingBag, Clock, Receipt, User, 
   Phone, CheckCircle, RefreshCw, Calendar, 
-  MessageSquare, CalendarCheck, Utensils 
+  MessageSquare, CalendarCheck, Utensils, ClipboardList, CheckCircle2
 } from 'lucide-react';
+
+const loadRazorpayScript = () => {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
 
 const Orders = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -36,6 +51,11 @@ const Orders = () => {
   const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [showBillModal, setShowBillModal] = useState(false);
+  const [activeTableOrders, setActiveTableOrders] = useState([]);
+  const [selectedPayment, setSelectedPayment] = useState('Google Pay');
+  const [isPaying, setIsPaying] = useState(false);
+  const [payError, setPayError] = useState('');
 
   // Time slot mapping helper
   const formatTimeSlot = (timeValue) => {
@@ -52,6 +72,27 @@ const Orders = () => {
       "21:00": "09:00 PM (Dinner)"
     };
     return slots[timeValue] || timeValue;
+  };
+
+  const getPaymentStatusInfo = (paymentOption, paymentStatus, orderStatus) => {
+    const isCOD = paymentOption?.toLowerCase().includes('cash on delivery') || paymentOption?.toLowerCase().includes('cod');
+    const isCompleted = paymentStatus === 'Completed' || paymentStatus === 'Successful' || orderStatus === 'DELIVERED';
+    
+    if (isCOD) {
+      if (isCompleted) {
+        return { text: 'Completed', type: 'success' };
+      }
+      return { text: paymentStatus || 'Pending', type: 'warning' };
+    } else {
+      // online payment
+      if (isCompleted) {
+        return { text: 'Payment is Done', type: 'success' };
+      }
+      if (paymentStatus === 'Failed') {
+        return { text: 'Failed', type: 'danger' };
+      }
+      return { text: paymentStatus || 'Pending', type: 'warning' };
+    }
   };
 
   const fetchBookings = async () => {
@@ -114,12 +155,48 @@ const Orders = () => {
     }
   }, [orderIdParam]);
 
+  // Poll active order status every 3 seconds to keep it in sync in real-time
+  useEffect(() => {
+    if (!orderIdParam) return;
+    
+    const interval = setInterval(async () => {
+      const order = await orderService.getById(orderIdParam.toUpperCase().trim());
+      if (order) {
+        setActiveOrder(order);
+        if (order.orderType === 'Dine-in' && order.tableNumber) {
+          const allOrders = await orderService.getAll();
+          const tableOrders = (allOrders || []).filter(o => 
+            String(o.tableNumber) === String(order.tableNumber) &&
+            o.orderType === 'Dine-in' &&
+            o.status !== 'COMPLETED' &&
+            o.status !== 'DELIVERED' &&
+            o.status !== 'CANCELLED'
+          );
+          setActiveTableOrders(tableOrders);
+        }
+      }
+    }, 3000);
+    
+    return () => clearInterval(interval);
+  }, [orderIdParam]);
+
   const fetchOrder = async (id) => {
     setLoading(true);
     setNotFound(false);
     const order = await orderService.getById(id.toUpperCase().trim());
     if (order) {
       setActiveOrder(order);
+      if (order.orderType === 'Dine-in' && order.tableNumber) {
+        const allOrders = await orderService.getAll();
+        const tableOrders = (allOrders || []).filter(o => 
+          String(o.tableNumber) === String(order.tableNumber) &&
+          o.orderType === 'Dine-in' &&
+          o.status !== 'COMPLETED' &&
+          o.status !== 'DELIVERED' &&
+          o.status !== 'CANCELLED'
+        );
+        setActiveTableOrders(tableOrders);
+      }
     } else {
       setActiveOrder(null);
       setNotFound(true);
@@ -219,7 +296,7 @@ const Orders = () => {
                     <RefreshCw size={14} /> Refresh Status
                   </button>
                 </div>
-                <OrderStatus status={activeOrder.status} orderType={activeOrder.orderType} />
+                <OrderStatus status={activeOrder.status} orderType={activeOrder.orderType} order={activeOrder} />
               </div>
 
               {/* Details Card */}
@@ -228,6 +305,29 @@ const Orders = () => {
                   <h3 style={styles.detailsTitle}>
                     <Receipt size={18} /> Order Details
                   </h3>
+                  
+                  {activeOrder.orderType === 'Dine-in' && activeTableOrders.length > 0 && (
+                    <button
+                      onClick={() => setShowBillModal(true)}
+                      className="btn btn-secondary"
+                      style={{
+                        width: '100%',
+                        padding: '12px',
+                        borderRadius: '6px',
+                        marginBottom: '16px',
+                        fontWeight: '700',
+                        fontSize: '13.5px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        border: 'none',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <ClipboardList size={16} /> Get Total Table Bill
+                    </button>
+                  )}
                   
                   <div style={styles.detailsHeader}>
                     <div>
@@ -261,6 +361,52 @@ const Orders = () => {
                     {activeOrder.orderType === 'Dine-in' && (
                       <div style={styles.infoItem}>
                         <span><strong>Table Number:</strong> Table {activeOrder.tableNumber}</span>
+                      </div>
+                    )}
+                    {activeOrder.orderType === 'Delivery' && activeOrder.deliveryPartner && (
+                      <div style={{
+                        ...styles.infoItem, 
+                        marginTop: '8px', 
+                        padding: '10px 12px', 
+                        backgroundColor: '#f6fbf8', 
+                        border: '1px dashed #2d6a4f', 
+                        borderRadius: '6px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}>
+                        <User size={15} style={{ color: '#2d6a4f' }} />
+                        <span>
+                          <strong>Delivery Partner:</strong> <span style={{ color: '#2d6a4f', fontWeight: 'bold' }}>{activeOrder.deliveryPartner}</span>
+                          <span style={{ fontSize: '12px', color: '#6e5e5c', marginLeft: '8px' }}>
+                            (Rider Assigned)
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                    <div style={styles.infoItem}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                        <strong style={{ marginRight: '6px' }}>Payment Method:</strong>
+                        {getPaymentIcon(activeOrder.paymentOption, 16)}
+                        <span style={{ fontWeight: '700', marginLeft: '2px' }}>{activeOrder.paymentOption}</span>
+                        {(() => {
+                          const info = getPaymentStatusInfo(activeOrder.paymentOption, activeOrder.paymentStatus, activeOrder.status);
+                          return (
+                            <span className={`badge ${info.type === 'success' ? 'badge-success' : info.type === 'danger' ? 'badge-danger' : 'badge-warning'}`} style={{ marginLeft: '10px', fontSize: '11px', textTransform: 'capitalize', padding: '3px 8px', borderRadius: '4px' }}>
+                              {info.text}
+                            </span>
+                          );
+                        })()}
+                      </span>
+                    </div>
+                    {activeOrder.gatewayOrderId && (
+                      <div style={styles.infoItem}>
+                        <span><strong>Gateway Order ID:</strong> <span style={{ fontFamily: 'monospace', fontSize: '12px' }}>{activeOrder.gatewayOrderId}</span></span>
+                      </div>
+                    )}
+                    {activeOrder.transactionId && (
+                      <div style={styles.infoItem}>
+                        <span><strong>Transaction ID:</strong> <span style={{ fontFamily: 'monospace', fontSize: '12px' }}>{activeOrder.transactionId}</span></span>
                       </div>
                     )}
                   </div>
@@ -423,6 +569,244 @@ const Orders = () => {
           )}
         </div>
       )}
+
+      {/* Total Bill Modal */}
+      {showBillModal && (() => {
+        const getCombinedBillDetails = (ordersList) => {
+          const combinedItems = {};
+          ordersList.forEach(order => {
+            order.items.forEach(item => {
+              if (combinedItems[item.name]) {
+                combinedItems[item.name].quantity += item.quantity;
+              } else {
+                combinedItems[item.name] = { ...item };
+              }
+            });
+          });
+          
+          const items = Object.values(combinedItems);
+          const subtotal = items.reduce((acc, item) => acc + (item.price * item.quantity), 0);
+          const gst = Math.round(subtotal * 0.05); // 5% GST
+          const grandTotal = subtotal + gst;
+          
+          return { items, subtotal, gst, grandTotal };
+        };
+
+        const bill = getCombinedBillDetails(activeTableOrders);
+        const isRequested = activeTableOrders.some(o => o.status === 'BILL_REQUESTED');
+        const isGenerated = activeTableOrders.some(o => o.status === 'BILL_GENERATED');
+        
+        const handleRequestBillClick = async () => {
+          if (activeOrder && activeOrder.tableNumber) {
+            const res = await orderService.requestTableBill(activeOrder.tableNumber);
+            if (res) {
+              const allOrders = await orderService.getAll();
+              const tableOrders = (allOrders || []).filter(o => 
+                String(o.tableNumber) === String(activeOrder.tableNumber) &&
+                o.orderType === 'Dine-in' &&
+                o.status !== 'COMPLETED' &&
+                o.status !== 'DELIVERED' &&
+                o.status !== 'CANCELLED'
+              );
+              setActiveTableOrders(tableOrders);
+            }
+          }
+        };
+
+        return (
+          <div style={styles.modalOverlay} onClick={() => setShowBillModal(false)}>
+            <div style={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+              <h3 style={styles.modalTitle}>Combined Bill — Table {activeOrder.tableNumber}</h3>
+              <button style={styles.modalClose} onClick={() => setShowBillModal(false)}>&times;</button>
+              
+              <div style={{ height: '1px', backgroundColor: '#e8dfd5', margin: '12px 0 20px 0' }}></div>
+              
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '45vh', overflowY: 'auto', paddingRight: '8px' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '2px solid #e8dfd5' }}>
+                      <th style={{ padding: '8px 0', fontSize: '13px', color: '#6e5e5c' }}>Food Item</th>
+                      <th style={{ padding: '8px 0', fontSize: '13px', color: '#6e5e5c', textAlign: 'center' }}>Qty</th>
+                      <th style={{ padding: '8px 0', fontSize: '13px', color: '#6e5e5c', textAlign: 'right' }}>Price</th>
+                      <th style={{ padding: '8px 0', fontSize: '13px', color: '#6e5e5c', textAlign: 'right' }}>Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bill.items.map((item, idx) => (
+                      <tr key={idx} style={{ borderBottom: '1px solid #FAF6F0' }}>
+                        <td style={{ padding: '10px 0', fontSize: '13.5px', fontWeight: '600', color: '#2e1e1c' }}>{item.name}</td>
+                        <td style={{ padding: '10px 0', fontSize: '13.5px', textAlign: 'center', fontWeight: '700', color: '#9e2a2b' }}>{item.quantity}</td>
+                        <td style={{ padding: '10px 0', fontSize: '13.5px', textAlign: 'right', color: '#6e5e5c' }}>₹{item.price}</td>
+                        <td style={{ padding: '10px 0', fontSize: '13.5px', textAlign: 'right', fontWeight: '700', color: '#2e1e1c' }}>₹{item.price * item.quantity}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              
+              <div style={{ height: '1px', backgroundColor: '#e8dfd5', margin: '16px 0' }}></div>
+              
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '14px', backgroundColor: '#FAF6F0', borderRadius: '8px', textAlign: 'left' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: '#6e5e5c' }}>
+                  <span>Subtotal:</span>
+                  <span>₹{bill.subtotal}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', color: '#6e5e5c' }}>
+                  <span>Applicable GST (5%):</span>
+                  <span>₹{bill.gst}</span>
+                </div>
+                <div style={{ height: '1px', backgroundColor: '#e8dfd5', margin: '4px 0' }}></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '16px', fontWeight: '800', color: '#9e2a2b' }}>
+                  <span>Grand Total:</span>
+                  <span>₹{bill.grandTotal}</span>
+                </div>
+              </div>
+              
+              <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
+                {isGenerated ? (
+                  <div style={{ width: '100%', textAlign: 'left' }}>
+                    <h4 style={{ fontSize: '14px', fontWeight: '700', marginBottom: '12px', color: '#2e1e1c' }}>Select Payment Option:</h4>
+                    
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '16px' }}>
+                      {['Google Pay', 'PhonePe', 'Paytm', 'Cash at Counter'].map(opt => (
+                        <label 
+                          key={opt}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '10px 12px',
+                            borderRadius: '6px',
+                            border: selectedPayment === opt ? '2px solid #9e2a2b' : '1px solid #e8dfd5',
+                            backgroundColor: selectedPayment === opt ? '#fbebeb' : '#ffffff',
+                            cursor: 'pointer',
+                            fontSize: '12.5px',
+                            fontWeight: '600'
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name="bill-payment"
+                            value={opt}
+                            checked={selectedPayment === opt}
+                            onChange={() => {
+                              setSelectedPayment(opt);
+                              setPayError('');
+                            }}
+                            style={{ accentColor: '#9e2a2b' }}
+                          />
+                          {opt}
+                        </label>
+                      ))}
+                    </div>
+                    
+                    {payError && <div style={{ color: '#dc3545', fontSize: '12px', marginBottom: '10px', fontWeight: '600' }}>{payError}</div>}
+
+                    {selectedPayment === 'Cash at Counter' ? (
+                      <div style={{ padding: '14px', textAlign: 'center', backgroundColor: '#eaf5eb', color: '#2d6a4f', borderRadius: '6px', fontWeight: '700', fontSize: '13px', border: '1px solid rgba(45, 106, 79, 0.2)' }}>
+                        👉 Please pay ₹{bill.grandTotal} in Cash at the counter. The cashier will settle your table.
+                      </div>
+                    ) : (
+                      <button 
+                        onClick={async () => {
+                          setIsPaying(true);
+                          setPayError('');
+                          
+                          try {
+                            const isScriptLoaded = await loadRazorpayScript();
+                            if (!isScriptLoaded) throw new Error('Script failed');
+                            
+                            const orderResponse = await fetch('/api/payment/order', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ amount: bill.grandTotal })
+                            });
+                            
+                            if (!orderResponse.ok) throw new Error('API failed');
+                            const orderData = await orderResponse.json();
+                            if (!orderData.success) throw new Error('Init failed');
+                            
+                            const options = {
+                              key: orderData.key_id,
+                              amount: orderData.amount,
+                              currency: orderData.currency,
+                              name: 'Sri Lakshmi Fast Foods',
+                              description: `Table Bill T${activeOrder.tableNumber}`,
+                              order_id: orderData.id,
+                              handler: async function (response) {
+                                try {
+                                  const verifyResponse = await fetch('/api/payment/verify', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      razorpay_order_id: response.razorpay_order_id,
+                                      razorpay_payment_id: response.razorpay_payment_id,
+                                      razorpay_signature: response.razorpay_signature
+                                    })
+                                  });
+                                  const verifyData = await verifyResponse.json();
+                                  if (verifyData.success) {
+                                    await orderService.completeTableOrders(activeOrder.tableNumber);
+                                    window.dispatchEvent(new StorageEvent('storage', { key: 'sli_orders' }));
+                                    setShowBillModal(false);
+                                    alert('Payment completed successfully! Table settled.');
+                                    window.location.href = '/';
+                                  } else {
+                                    setPayError('Signature verification failed.');
+                                  }
+                                } catch (e) {
+                                  setPayError('Verification failed.');
+                                } finally {
+                                  setIsPaying(false);
+                                }
+                              },
+                              prefill: {
+                                name: activeOrder.customerName || 'Guest',
+                                contact: activeOrder.mobileNumber || '9999999999'
+                              },
+                              theme: { color: '#9e2a2b' }
+                            };
+                            
+                            const rzp = new window.Razorpay(options);
+                            rzp.open();
+                          } catch (err) {
+                            console.warn('Razorpay error, fallback to simulation:', err);
+                            setTimeout(async () => {
+                              await orderService.completeTableOrders(activeOrder.tableNumber);
+                              window.dispatchEvent(new StorageEvent('storage', { key: 'sli_orders' }));
+                              setIsPaying(false);
+                              setShowBillModal(false);
+                              alert(`[DEMO SIMULATION] Payment of ₹${bill.grandTotal} received successfully via ${selectedPayment}! Table completed.`);
+                              window.location.href = '/';
+                            }, 2000);
+                          }
+                        }}
+                        disabled={isPaying}
+                        className="btn btn-primary"
+                        style={{ width: '100%', padding: '14px', fontSize: '14px', fontWeight: '700' }}
+                      >
+                        {isPaying ? 'Processing Payment...' : `Pay ₹${bill.grandTotal} via ${selectedPayment}`}
+                      </button>
+                    )}
+                  </div>
+                ) : isRequested ? (
+                  <button disabled style={{ width: '100%', padding: '14px', border: 'none', backgroundColor: '#fff3cd', color: '#664d03', borderRadius: '6px', fontWeight: '700', fontSize: '14px', cursor: 'not-allowed', width: '100%' }}>
+                    ⌛ Bill Requested... Preparing your bill
+                  </button>
+                ) : (
+                  <button 
+                    onClick={handleRequestBillClick}
+                    className="btn btn-primary"
+                    style={{ width: '100%', padding: '14px', fontSize: '14px', fontWeight: '700' }}
+                  >
+                    Request Total Bill
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
@@ -699,6 +1083,44 @@ const styles = {
     lineHeight: '1.45',
     border: '1px solid rgba(45, 106, 79, 0.2)',
     textAlign: 'left',
+  },
+  modalOverlay: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1100,
+    padding: '16px',
+  },
+  modalContent: {
+    backgroundColor: '#ffffff',
+    borderRadius: '12px',
+    padding: '28px 32px 32px 32px',
+    maxWidth: '550px',
+    width: '100%',
+    position: 'relative',
+    boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
+  },
+  modalClose: {
+    position: 'absolute',
+    top: '20px',
+    right: '24px',
+    background: 'none',
+    border: 'none',
+    fontSize: '28px',
+    cursor: 'pointer',
+    color: '#a89c9a',
+  },
+  modalTitle: {
+    fontFamily: '"Playfair Display", serif',
+    fontSize: '22px',
+    fontWeight: '700',
+    color: '#2e1e1c',
   }
 };
 

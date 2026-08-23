@@ -5,6 +5,75 @@ import { useCart } from '../context/CartContext';
 import { orderService } from '../services/orderService';
 import { ShieldCheck, Truck, ShoppingBag, Landmark, User, Phone, CheckCircle2 } from 'lucide-react';
 
+// Premium SVG Icons for Payment Gateways
+export const getPaymentIcon = (option, size = 18) => {
+  switch (option) {
+    case 'PhonePe':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <circle cx="12" cy="12" r="12" fill="#5f259f" />
+          <path d="M12 5v14M8 9h8M8 13h6" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'Google Pay':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <rect width="24" height="24" rx="5" fill="#ffffff" stroke="#e8dfd5" strokeWidth="1" />
+          <path d="M4 8h4v8H4z" fill="#4285F4" />
+          <path d="M8 8h4v8H8z" fill="#34A853" />
+          <path d="M12 8h4v8h-4z" fill="#FBBC05" />
+          <path d="M16 8h4v8h-4z" fill="#EA4335" />
+        </svg>
+      );
+    case 'Paytm':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <rect width="24" height="24" rx="5" fill="#00baf2" />
+          <text x="3" y="15" fill="#ffffff" fontSize="8" fontWeight="bold" fontFamily="sans-serif">Paytm</text>
+        </svg>
+      );
+    case 'UPI':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <rect width="24" height="24" rx="5" fill="#0ea5e9" />
+          <text x="4" y="15" fill="#ffffff" fontSize="9" fontWeight="bold" fontFamily="sans-serif">UPI</text>
+        </svg>
+      );
+    case 'Credit/Debit Card':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <rect width="24" height="24" rx="5" fill="#2b2b2b" />
+          <rect x="3" y="6" width="18" height="12" rx="2" fill="#d4af37" />
+          <line x1="3" y1="9" x2="21" y2="9" stroke="#2b2b2b" strokeWidth="2" />
+        </svg>
+      );
+    case 'Cash on Delivery (COD)':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ verticalAlign: 'middle', marginRight: '6px', flexShrink: 0 }}>
+          <rect width="24" height="24" rx="5" fill="#2d6a4f" />
+          <circle cx="12" cy="12" r="5" fill="#ffffff" opacity="0.3" />
+          <text x="8" y="16" fill="#ffffff" fontSize="12" fontWeight="bold" fontFamily="sans-serif">₹</text>
+        </svg>
+      );
+    default:
+      return null;
+  }
+};
+
+const loadRazorpayScript = () => {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
+
 const Checkout = () => {
   const { cartItems, orderType, tableNumber, subtotal, deliveryCharge, total, clearCart } = useCart();
   const navigate = useNavigate();
@@ -14,9 +83,7 @@ const Checkout = () => {
   const [mobileNumber, setMobileNumber] = useState('');
   const [address, setAddress] = useState('');
   const [landmark, setLandmark] = useState('');
-  const [paymentOption, setPaymentOption] = useState('Cash on Delivery');
-  
-  // Dine-in table fallback if not ordering from QR code scan
+  const [paymentOption, setPaymentOption] = useState('Cash on Delivery (COD)');
   const [manualTableNumber, setManualTableNumber] = useState('');
 
   const [loading, setLoading] = useState(false);
@@ -24,7 +91,7 @@ const Checkout = () => {
 
   const activeTable = tableNumber || manualTableNumber;
 
-  const handleSubmit = async (e) => {
+  const handleCheckoutClick = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -40,7 +107,98 @@ const Checkout = () => {
       return setError('Please specify your Table Number.');
     }
 
+    // Direct checkout for COD or Dine-in (postpaid table order)
+    if (paymentOption === 'Cash on Delivery (COD)' || orderType === 'Dine-in') {
+      triggerOrderSubmit('Pending');
+    } else {
+      // Real Razorpay online checkout flow
+      setLoading(true);
+      try {
+        const isScriptLoaded = await loadRazorpayScript();
+        if (!isScriptLoaded) {
+          setLoading(false);
+          return setError('Failed to load payment gateway. Please check your internet connection.');
+        }
+
+        // Call backend server to create Razorpay Order securely
+        const orderResponse = await fetch('/api/payment/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ amount: total })
+        });
+
+        const orderData = await orderResponse.json();
+        if (!orderData.success) {
+          setLoading(false);
+          const hint = orderData.error === 'Authentication failed'
+            ? ' (Razorpay 401: Please check that your RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server/.env are valid keys from razorpay.com).'
+            : '';
+          return setError(`Failed to initiate order transaction: ${orderData.error || 'Please try again.'}${hint}`);
+        }
+
+        const options = {
+          key: orderData.key_id,
+          amount: orderData.amount,
+          currency: orderData.currency,
+          name: 'Sri Lakshmi Fast Foods',
+          description: `Online Food Order - ${customerName}`,
+          order_id: orderData.id,
+          handler: async function (response) {
+            setLoading(true);
+            try {
+              // Call backend server to verify signature securely
+              const verifyResponse = await fetch('/api/payment/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature
+                })
+              });
+
+              const verifyData = await verifyResponse.json();
+              if (verifyData.success) {
+                // Securely place order with verified status
+                await triggerOrderSubmit('Successful', response.razorpay_order_id, response.razorpay_payment_id);
+              } else {
+                setLoading(false);
+                setError('Payment signature verification failed. Secure check failed.');
+              }
+            } catch (err) {
+              console.error('Verification error:', err);
+              setLoading(false);
+              setError('An error occurred while verifying payment. Please retry.');
+            }
+          },
+          prefill: {
+            name: customerName,
+            contact: mobileNumber
+          },
+          theme: {
+            color: '#9e2a2b'
+          },
+          modal: {
+            ondismiss: function () {
+              setLoading(false);
+              setError('Payment cancelled by customer.');
+            }
+          }
+        };
+
+        const rzp = new window.Razorpay(options);
+        rzp.open();
+      } catch (err) {
+        console.error('Payment gateway error:', err);
+        setLoading(false);
+        setError('Error initiating payment gateway. Make sure backend payment server is running.');
+      }
+    }
+  };
+
+  const triggerOrderSubmit = async (pStatus, gatewayOrderId = null, transactionId = null) => {
     setLoading(true);
+    setError('');
 
     const orderData = {
       customerName,
@@ -53,13 +211,18 @@ const Checkout = () => {
       subtotal,
       deliveryCharge,
       total,
-      paymentOption
+      paymentOption: orderType === 'Dine-in' ? 'Pay Later (Dine-in)' : paymentOption,
+      paymentStatus: pStatus,
+      gatewayOrderId,
+      transactionId
     };
 
     const newOrder = await orderService.create(orderData);
 
     if (newOrder) {
       clearCart();
+      // Notify parent layout tabs instantly
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sli_orders' }));
       // Redirect to orders tracking page with new order ID
       navigate(`/orders?id=${newOrder.id}&placed=true`);
     } else {
@@ -79,6 +242,15 @@ const Checkout = () => {
     );
   }
 
+  const paymentMethodsList = [
+    'PhonePe',
+    'Google Pay',
+    'Paytm',
+    'UPI',
+    'Credit/Debit Card',
+    'Cash on Delivery (COD)'
+  ];
+
   return (
     <div className="container section-padding" style={styles.pageContainer}>
       <h1 className="section-title" style={{ textAlign: 'left', marginBottom: '32px' }}>Checkout</h1>
@@ -87,7 +259,7 @@ const Checkout = () => {
 
       <div style={styles.grid}>
         {/* Checkout Form */}
-        <form onSubmit={handleSubmit} style={styles.formContainer}>
+        <form onSubmit={handleCheckoutClick} style={styles.formContainer}>
           <h3 style={styles.sectionHeading}>Contact Details</h3>
           
           <div className="form-group">
@@ -179,6 +351,11 @@ const Checkout = () => {
                   <option value="03">Table 03</option>
                   <option value="04">Table 04</option>
                   <option value="05">Table 05</option>
+                  <option value="06">Table 06</option>
+                  <option value="07">Table 07</option>
+                  <option value="08">Table 08</option>
+                  <option value="09">Table 09</option>
+                  <option value="10">Table 10</option>
                 </select>
               </div>
             </>
@@ -191,44 +368,47 @@ const Checkout = () => {
           )}
 
           {/* Payment Method */}
-          <h3 style={styles.sectionHeading}>Payment Option</h3>
-          <div style={styles.paymentContainer}>
-            <label style={paymentOption === 'Cash on Delivery' ? styles.paymentLabelActive : styles.paymentLabel}>
-              <input
-                type="radio"
-                name="payment"
-                value="Cash on Delivery"
-                checked={paymentOption === 'Cash on Delivery'}
-                onChange={(e) => setPaymentOption(e.target.value)}
-                style={styles.radio}
-              />
-              <div>
-                <strong style={{ display: 'block' }}>
-                  {orderType === 'Dine-in' ? 'Pay at Cashier' : 'Cash on Delivery'}
-                </strong>
-                <span style={{ fontSize: '12px', color: '#6e5e5c' }}>
-                  {orderType === 'Dine-in' ? 'Pay at counter after dining.' : 'Pay cash when rider arrives.'}
-                </span>
+          {orderType !== 'Dine-in' ? (
+            <>
+              <h3 style={styles.sectionHeading}>Payment Option</h3>
+              <div style={styles.paymentContainer}>
+                {paymentMethodsList.map((opt) => (
+                  <label 
+                    key={opt}
+                    style={paymentOption === opt ? styles.paymentLabelActive : styles.paymentLabel}
+                  >
+                    <input
+                      type="radio"
+                      name="payment"
+                      value={opt}
+                      checked={paymentOption === opt}
+                      onChange={(e) => setPaymentOption(e.target.value)}
+                      style={styles.radio}
+                    />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {getPaymentIcon(opt)}
+                      <strong style={{ display: 'block', fontSize: '14px' }}>{opt}</strong>
+                    </div>
+                  </label>
+                ))}
               </div>
-            </label>
-
-            <label style={paymentOption === 'Online Payment' ? styles.paymentLabelActive : styles.paymentLabel}>
-              <input
-                type="radio"
-                name="payment"
-                value="Online Payment"
-                checked={paymentOption === 'Online Payment'}
-                onChange={(e) => setPaymentOption(e.target.value)}
-                style={styles.radio}
-              />
-              <div>
-                <strong style={{ display: 'block' }}>UPI / Netbanking (Simulation)</strong>
-                <span style={{ fontSize: '12px', color: '#6e5e5c' }}>
-                  Test online checkouts instantly (simulated).
-                </span>
-              </div>
-            </label>
-          </div>
+            </>
+          ) : (
+            <div style={{
+              backgroundColor: '#eaf5eb',
+              color: '#2d6a4f',
+              padding: '16px',
+              borderRadius: '8px',
+              fontSize: '14px',
+              fontWeight: '600',
+              marginBottom: '20px',
+              border: '1px solid rgba(45, 106, 79, 0.2)',
+              marginTop: '20px',
+              textAlign: 'left'
+            }}>
+              🍽️ <strong>Dine-in Billing Rule:</strong> Payment is not required now. You can order multiple times during your meal. Request your combined total bill when you are done dining.
+            </div>
+          )}
 
           <button
             type="submit"
@@ -236,7 +416,7 @@ const Checkout = () => {
             className="btn btn-primary"
             style={styles.submitBtn}
           >
-            {loading ? 'Processing Order...' : `Place Order (Total: ₹${total})`}
+            {loading ? 'Processing...' : orderType === 'Dine-in' ? `Confirm Dine-in Order (Total: ₹${total})` : paymentOption === 'Cash on Delivery (COD)' ? `Place Order (Total: ₹${total})` : `Pay Now (Total: ₹${total})`}
           </button>
         </form>
 
@@ -278,7 +458,7 @@ const Checkout = () => {
 
           <div style={styles.securityNote}>
             <ShieldCheck size={18} style={{ color: '#2d6a4f', flexShrink: 0 }} />
-            <span>Sri Laxmi Digital Checkout. UPI details are fully simulated.</span>
+            <span>Sri Laxmi Digital Checkout. Payment transactions are secured.</span>
           </div>
         </div>
       </div>
@@ -344,26 +524,28 @@ const styles = {
     border: '1px solid rgba(45, 106, 79, 0.2)',
   },
   paymentContainer: {
-    display: 'flex',
-    flexDirection: 'column',
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
     gap: '12px',
     marginBottom: '24px',
+    textAlign: 'left'
   },
   paymentLabel: {
     display: 'flex',
-    alignItems: 'flex-start',
-    gap: '12px',
-    padding: '14px',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '12px 16px',
     borderRadius: '8px',
     border: '1px solid #e8dfd5',
     cursor: 'pointer',
+    backgroundColor: '#ffffff',
     transition: 'all 0.2s ease',
   },
   paymentLabelActive: {
     display: 'flex',
-    alignItems: 'flex-start',
-    gap: '12px',
-    padding: '14px',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '11px 15px',
     borderRadius: '8px',
     border: '2px solid #9e2a2b',
     backgroundColor: '#fbebeb',
@@ -372,7 +554,6 @@ const styles = {
   },
   radio: {
     accentColor: '#9e2a2b',
-    marginTop: '4px',
   },
   submitBtn: {
     width: '100%',
@@ -442,18 +623,19 @@ const styles = {
     backgroundColor: '#eaf5eb',
     padding: '10px 12px',
     borderRadius: '8px',
+    textAlign: 'left'
   }
 };
 
-// Add responsive stylesheet adjustments for checkout layout
-const checkoutStyles = document.createElement("style");
-checkoutStyles.innerText = `
-  @media (max-width: 900px) {
-    div[style*="grid"] {
+// Add responsive adjustments and keyframe animations for spinner
+const globalStyles = document.createElement("style");
+globalStyles.innerText = `
+  @media (max-width: 768px) {
+    div[style*="paymentContainer"] {
       grid-template-columns: 1fr !important;
     }
   }
 `;
-document.head.appendChild(checkoutStyles);
+document.head.appendChild(globalStyles);
 
 export default Checkout;

@@ -38,7 +38,13 @@ const KitchenDisplay = () => {
     } else if (currentStatus === 'PREPARING') {
       nextStatus = 'READY';
     } else if (currentStatus === 'READY') {
-      nextStatus = orderType === 'Delivery' ? 'OUT_FOR_DELIVERY' : 'DELIVERED';
+      if (orderType === 'Delivery') {
+        nextStatus = 'OUT_FOR_DELIVERY';
+      } else if (orderType === 'Dine-in') {
+        nextStatus = 'SERVED';
+      } else {
+        nextStatus = 'DELIVERED';
+      }
     }
 
     if (nextStatus) {
@@ -49,17 +55,46 @@ const KitchenDisplay = () => {
     }
   };
 
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+
   // Group orders for kitchen columns
   const newOrders = orders.filter(o => o.status === 'NEW');
   const preparingOrders = orders.filter(o => o.status === 'PREPARING' || o.status === 'ACCEPTED');
   const readyOrders = orders.filter(o => o.status === 'READY');
+  const completedOrders = orders.filter(o => 
+    o.status === 'DELIVERED' || 
+    o.status === 'COMPLETED' ||
+    o.status === 'OUT_FOR_DELIVERY' || 
+    o.status === 'CANCELLED' ||
+    o.status === 'SERVED' ||
+    o.status === 'BILL_REQUESTED' ||
+    o.status === 'BILL_GENERATED'
+  );
+
+  const handleRecallOrder = async (id) => {
+    const nextStatus = 'READY'; 
+    const updated = await orderService.updateStatus(id, nextStatus);
+    if (updated) {
+      setOrders(prev => prev.map(o => o.id === id ? { ...o, status: nextStatus } : o));
+    }
+  };
 
   return (
     <AdminLayout>
       <div style={styles.container}>
         <div style={styles.header}>
-          <h2 style={styles.title}>Kitchen Display System (KDS)</h2>
-          <p style={styles.subtitle}>Real-time order tickets for the chefs. Monitor and update food preparation status.</p>
+          <div>
+            <h2 style={styles.title}>Kitchen Display System (KDS)</h2>
+            <p style={styles.subtitle}>Real-time order tickets for the chefs. Monitor and update food preparation status.</p>
+          </div>
+          <button 
+            onClick={() => setShowHistoryModal(true)}
+            className="btn btn-outline"
+            style={styles.historyBtn}
+          >
+            <ClipboardList size={16} style={{ marginRight: '6px' }} />
+            Previous Orders ({completedOrders.length})
+          </button>
         </div>
 
         {loading ? (
@@ -84,6 +119,8 @@ const KitchenDisplay = () => {
 
                     <div style={styles.ticketTime}>
                       Placed: {new Date(o.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                      {o.tableNumber && ` | Table: ${o.tableNumber}`}
+                      {o.customerName && ` | ${o.customerName}`}
                     </div>
 
                     <div style={styles.itemsList}>
@@ -124,6 +161,8 @@ const KitchenDisplay = () => {
 
                     <div style={styles.ticketTime}>
                       Cooking: {Math.round((Date.now() - new Date(o.time)) / 60000)} mins elapsed
+                      {o.tableNumber && ` | Table: ${o.tableNumber}`}
+                      {o.customerName && ` | ${o.customerName}`}
                     </div>
 
                     <div style={styles.itemsList}>
@@ -164,6 +203,8 @@ const KitchenDisplay = () => {
 
                     <div style={styles.ticketTime}>
                       Ready since: {new Date(o.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                      {o.tableNumber && ` | Table: ${o.tableNumber}`}
+                      {o.customerName && ` | ${o.customerName}`}
                     </div>
 
                     <div style={styles.itemsList}>
@@ -185,7 +226,7 @@ const KitchenDisplay = () => {
                         </>
                       ) : (
                         <>
-                          <Check size={14} strokeWidth={3} /> Serve Dine-in
+                          <Check size={14} strokeWidth={3} /> Mark as Read
                         </>
                       )}
                     </button>
@@ -195,6 +236,73 @@ const KitchenDisplay = () => {
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* Previous Orders History Modal */}
+        {showHistoryModal && (
+          <div style={styles.modalOverlay} onClick={() => setShowHistoryModal(false)}>
+            <div style={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+              <h3 style={styles.modalTitle}>Completed & Previous Orders</h3>
+              <button style={styles.modalClose} onClick={() => setShowHistoryModal(false)}>&times;</button>
+              
+              <div style={{ height: '1px', backgroundColor: '#e8dfd5', margin: '12px 0 20px 0' }}></div>
+              
+              {completedOrders.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxHeight: '60vh', overflowY: 'auto', paddingRight: '8px' }}>
+                  {completedOrders.map((o) => (
+                    <div key={o.id} style={{ 
+                      display: 'flex', 
+                      justifyContent: 'space-between', 
+                      alignItems: 'center', 
+                      padding: '16px', 
+                      borderRadius: '8px', 
+                      border: '1px solid #e8dfd5',
+                      backgroundColor: '#FAF6F0',
+                      gap: '16px'
+                    }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flexGrow: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <strong style={{ color: '#9e2a2b', fontSize: '15px' }}>#{o.id}</strong>
+                          <span style={{ 
+                            fontSize: '10px', 
+                            fontWeight: '800', 
+                            padding: '2px 8px', 
+                            borderRadius: '4px',
+                            backgroundColor: o.status === 'DELIVERED' ? '#d1e7dd' : o.status === 'CANCELLED' ? '#f8d7da' : '#cff4fc',
+                            color: o.status === 'DELIVERED' ? '#0f5132' : o.status === 'CANCELLED' ? '#842029' : '#055160',
+                            textTransform: 'uppercase'
+                          }}>
+                            {o.status.replace(/_/g, ' ')}
+                          </span>
+                          <span style={{ fontSize: '12px', color: '#6e5e5c', fontWeight: '600' }}>
+                            {o.orderType} {o.tableNumber && `(Table ${o.tableNumber})`}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '13.5px', color: '#2e1e1c', fontWeight: '600' }}>
+                          {o.items.map(item => `${item.quantity}x ${item.name}`).join(', ')}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#a89c9a' }}>
+                          Customer: {o.customerName} | Time: {new Date(o.time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                        </div>
+                      </div>
+                      
+                      <button 
+                        onClick={() => handleRecallOrder(o.id)}
+                        className="btn btn-outline"
+                        style={{ padding: '6px 12px', fontSize: '12px', borderColor: '#9e2a2b', color: '#9e2a2b', fontWeight: '700', whiteSpace: 'nowrap' }}
+                      >
+                        Recall to KDS
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '40px 0', color: '#a89c9a', fontSize: '14px' }}>
+                  No completed or previous orders found.
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -207,7 +315,12 @@ const styles = {
     height: '100%',
   },
   header: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: '24px',
+    flexWrap: 'wrap',
+    gap: '16px',
   },
   title: {
     fontFamily: '"Playfair Display", serif',
@@ -217,6 +330,56 @@ const styles = {
   subtitle: {
     fontSize: '14px',
     color: '#6e5e5c',
+  },
+  historyBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '8px 16px',
+    fontSize: '13.5px',
+    fontWeight: '700',
+    backgroundColor: '#ffffff',
+    border: '1px solid #e8dfd5',
+    color: '#9e2a2b',
+    borderRadius: '6px',
+    cursor: 'pointer',
+  },
+  modalOverlay: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1100,
+    padding: '16px',
+  },
+  modalContent: {
+    backgroundColor: '#ffffff',
+    borderRadius: '12px',
+    padding: '28px 32px 32px 32px',
+    maxWidth: '750px',
+    width: '100%',
+    position: 'relative',
+    boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
+  },
+  modalClose: {
+    position: 'absolute',
+    top: '20px',
+    right: '24px',
+    background: 'none',
+    border: 'none',
+    fontSize: '28px',
+    cursor: 'pointer',
+    color: '#a89c9a',
+  },
+  modalTitle: {
+    fontFamily: '"Playfair Display", serif',
+    fontSize: '22px',
+    fontWeight: '700',
+    color: '#2e1e1c',
   },
   kdsGrid: {
     display: 'grid',

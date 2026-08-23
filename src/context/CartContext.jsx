@@ -16,7 +16,22 @@ export const CartProvider = ({ children }) => {
 
   useEffect(() => {
     sessionStorage.setItem('sli_cart', JSON.stringify(cartItems));
-  }, [cartItems]);
+    
+    // Sync table session to localStorage
+    if (orderType === 'Dine-in' && tableNumber) {
+      const activeTablesJson = localStorage.getItem('sli_active_tables');
+      let activeTables = activeTablesJson ? JSON.parse(activeTablesJson) : {};
+      
+      activeTables[tableNumber] = {
+        tableId: tableNumber,
+        cartItems: cartItems,
+        lastActive: Date.now()
+      };
+      
+      localStorage.setItem('sli_active_tables', JSON.stringify(activeTables));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sli_active_tables' }));
+    }
+  }, [cartItems, orderType, tableNumber]);
 
   const addToCart = (item) => {
     setCartItems((prevItems) => {

@@ -17,6 +17,7 @@ import NotFound from '../pages/NotFound';
 // Admin Pages
 import AdminDashboard from '../admin/AdminDashboard';
 import OrdersManagement from '../admin/OrdersManagement';
+import TableOrders from '../admin/TableOrders';
 import KitchenDisplay from '../admin/KitchenDisplay';
 import TableManagement from '../admin/TableManagement';
 import MenuManagement from '../admin/MenuManagement';
@@ -42,6 +43,7 @@ const AppRoutes = () => {
       {/* Admin Panel Routes */}
       <Route path="/admin" element={<AdminDashboard />} />
       <Route path="/admin/orders" element={<OrdersManagement />} />
+      <Route path="/admin/table-orders" element={<TableOrders />} />
       <Route path="/admin/kitchen" element={<KitchenDisplay />} />
       <Route path="/admin/tables" element={<TableManagement />} />
       <Route path="/admin/menu" element={<MenuManagement />} />
